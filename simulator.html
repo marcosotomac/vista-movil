@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vista Móvil</title>
+<link rel="icon" href="icons/32.png">
+<link rel="stylesheet" href="simulator.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-back" viewBox="0 0 20 20"><path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-fwd" viewBox="0 0 20 20"><path d="M7.5 4.5 13 10l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-reload" viewBox="0 0 20 20"><path d="M15.5 10a5.5 5.5 0 1 1-1.7-4M14.2 3v3.4h-3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 20 20"><path d="M3.5 7.2c0-.9.7-1.6 1.6-1.6h1.6l1.2-1.6h4.2l1.2 1.6h1.6c.9 0 1.6.7 1.6 1.6v6.6c0 .9-.7 1.6-1.6 1.6H5.1c-.9 0-1.6-.7-1.6-1.6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="10" cy="10.4" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-record" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="3.4" fill="currentColor"/></symbol>
+    <symbol id="i-present" viewBox="0 0 20 20"><path d="M4 7.5V5a1 1 0 0 1 1-1h2.5M12.5 4H15a1 1 0 0 1 1 1v2.5M16 12.5V15a1 1 0 0 1-1 1h-2.5M7.5 16H5a1 1 0 0 1-1-1v-2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 20 20"><path d="M4 6h7M15 6h1M4 14h1M9 14h7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="13" cy="6" r="1.9" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="7" cy="14" r="1.9" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 20 20"><rect x="3.5" y="7.5" width="9" height="9" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 3.6c3.6-.4 6.6 2 7 5.6m0 0 1.2-1.6M16 9.2l-1.7-1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-target" viewBox="0 0 20 20"><path d="M4 7V5a1 1 0 0 1 1-1h2M13 4h2a1 1 0 0 1 1 1v2M16 13v2a1 1 0 0 1-1 1h-2M7 16H5a1 1 0 0 1-1-1v-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="10" r="1.8" fill="currentColor"/></symbol>
+    <symbol id="i-x" viewBox="0 0 20 20"><path d="m6 6 8 8M14 6l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 20 20"><path d="M6 3.8h8a.8.8 0 0 1 .8.8v11.6L10 13l-4.8 3.2V4.6a.8.8 0 0 1 .8-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="i-out" viewBox="0 0 20 20"><path d="M8.5 5H6a1.5 1.5 0 0 0-1.5 1.5v7.5A1.5 1.5 0 0 0 6 15.5h7.5A1.5 1.5 0 0 0 15 14v-2.5M11.5 4.5h4v4M15.5 4.5 9.5 10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 20 20"><rect x="3.5" y="4" width="5.5" height="12" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="11" y="6" width="5.5" height="10" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 12 12"><rect x="2.5" y="5.2" width="7" height="5" rx="1" fill="currentColor"/><path d="M4 5.2V4a2 2 0 0 1 4 0v1.2" fill="none" stroke="currentColor" stroke-width="1.2"/></symbol>
+    <symbol id="i-signal" viewBox="0 0 38 12">
+      <rect x="0" y="8" width="3" height="4" rx=".7" fill="currentColor"/><rect x="4.5" y="6" width="3" height="6" rx=".7" fill="currentColor"/><rect x="9" y="3.5" width="3" height="8.5" rx=".7" fill="currentColor"/><rect x="13.5" y="1" width="3" height="11" rx=".7" fill="currentColor"/>
+      <path d="M28 11.6 25.6 9a3.5 3.5 0 0 1 4.8 0zM23.6 7a6.4 6.4 0 0 1 8.8 0l1.3-1.4a8.4 8.4 0 0 0-11.4 0zM20.9 4.1a10.3 10.3 0 0 1 14.2 0l1.3-1.4a12.3 12.3 0 0 0-16.8 0z" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-pause" viewBox="0 0 20 20"><rect x="5.5" y="4.5" width="3" height="11" rx="1" fill="currentColor"/><rect x="11.5" y="4.5" width="3" height="11" rx="1" fill="currentColor"/></symbol>
+    <symbol id="i-play" viewBox="0 0 20 20"><path d="M6.5 4.8v10.4a.8.8 0 0 0 1.2.7l8.3-5.2a.8.8 0 0 0 0-1.4L7.7 4.1a.8.8 0 0 0-1.2.7z" fill="currentColor"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-tabs" viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 20 20"><circle cx="5" cy="10" r="1.5" fill="currentColor"/><circle cx="10" cy="10" r="1.5" fill="currentColor"/><circle cx="15" cy="10" r="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-bksp" viewBox="0 0 24 18"><path d="M8 2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-6-7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m11 6 6 6m0-6-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-shift" viewBox="0 0 20 20"><path d="M10 3 3 10.5h4V17h6v-6.5h4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<header class="toolbar">
+  <div class="group">
+    <button class="ib" id="back" title="Atrás"><svg><use href="#i-back"/></svg></button>
+    <button class="ib" id="fwd" title="Adelante"><svg><use href="#i-fwd"/></svg></button>
+    <button class="ib" id="reload" title="Recargar (⌘R)"><svg><use href="#i-reload"/></svg></button>
+  </div>
+  <form class="urlbar" id="urlform" autocomplete="off">
+    <input id="url" list="recent" placeholder="Escribe una dirección o busca" spellcheck="false" autocapitalize="off">
+    <datalist id="recent"></datalist>
+    <button class="ib sm" id="opentab" type="button" title="Abrir en una pestaña normal"><svg><use href="#i-out"/></svg></button>
+  </form>
+  <div class="group">
+    <button class="ib" id="add" title="Agregar dispositivo"><svg><use href="#i-plus"/></svg></button>
+    <button class="ib" id="presets" title="Combinaciones de dispositivos"><svg><use href="#i-grid"/></svg></button>
+    <select id="zoom" title="Zoom">
+      <option value="fit">Ajustar</option>
+      <option value="100">100 %</option>
+      <option value="75">75 %</option>
+      <option value="50">50 %</option>
+      <option value="33">33 %</option>
+    </select>
+    <button class="ib" id="shotall" title="Capturar todos los dispositivos"><svg><use href="#i-camera"/></svg></button>
+    <button class="ib" id="recbtn" title="Grabar video"><svg><use href="#i-record"/></svg></button>
+    <div class="rec-pill" id="recpill" hidden>
+      <i class="dot"></i><span class="t">0:00</span>
+      <button class="rp" id="recpause" title="Pausar"><svg><use href="#i-pause"/></svg></button>
+      <button class="rp" id="recstop" title="Detener y guardar (V)"><svg><use href="#i-stop"/></svg></button>
+    </div>
+    <button class="ib" id="presentbtn" title="Modo presentación (P)"><svg><use href="#i-present"/></svg></button>
+    <button class="ib" id="settingsbtn" title="Ajustes"><svg><use href="#i-sliders"/></svg></button>
+  </div>
+</header>
+
+<main id="stage"><div id="panes"></div></main>
+
+<div class="popover" id="settings" hidden>
+  <div class="tabs seg" id="settabs">
+    <button data-tab="vista" class="on">Vista</button>
+    <button data-tab="tel">Teléfono</button>
+    <button data-tab="preciso">Preciso</button>
+    <button data-tab="atajos">Atajos</button>
+  </div>
+
+  <div class="tab" data-tab="vista">
+    <div class="sec">
+      <div class="sec-title">Área visible</div>
+      <div class="seg" data-key="mode">
+        <button data-v="full">Completa</button>
+        <button data-v="system">App</button>
+        <button data-v="browser">Navegador</button>
+      </div>
+      <p class="hint">Navegador simula Safari o Chrome con sus barras. App simula una web instalada en la pantalla de inicio.</p>
+    </div>
+    <div class="sec">
+      <label class="row"><span>Mostrar marco</span><input type="checkbox" class="switch" data-key="frame"></label>
+      <label class="row"><span>Color del marco</span>
+        <select data-key="color">
+          <option value="negro">Negro</option>
+          <option value="titanio">Titanio natural</option>
+          <option value="plata">Plata</option>
+          <option value="azul">Azul</option>
+          <option value="desierto">Desierto</option>
+        </select>
+      </label>
+      <div class="row"><span>Fondo</span>
+        <div class="swatches" data-key="bg">
+          <button data-v="" title="Predeterminado" class="sw-auto"></button>
+          <button data-v="#ffffff" title="Blanco" style="--c:#ffffff"></button>
+          <button data-v="#d9dce1" title="Gris" style="--c:#d9dce1"></button>
+          <button data-v="#0f0f10" title="Negro" style="--c:#0f0f10"></button>
+          <button data-v="#1e2a3a" title="Azul noche" style="--c:#1e2a3a"></button>
+          <button data-v="#e8efe6" title="Verde suave" style="--c:#e8efe6"></button>
+          <label class="sw-pick" title="Otro color"><input type="color" id="bgpick"></label>
+        </div>
+      </div>
+      <div class="row"><span>Interfaz</span>
+        <div class="seg small" data-key="theme">
+          <button data-v="auto">Sistema</button>
+          <button data-v="light">Clara</button>
+          <button data-v="dark">Oscura</button>
+        </div>
+      </div>
+    </div>
+    <div class="sec">
+      <label class="row"><span>Sincronizar navegación</span><input type="checkbox" class="switch" data-key="syncNav"></label>
+      <label class="row"><span>Sincronizar scroll</span><input type="checkbox" class="switch" data-key="syncScroll"></label>
+    </div>
+  </div>
+
+  <div class="tab" data-tab="tel" hidden>
+    <div class="sec">
+      <div class="row"><span>Hora</span>
+        <div class="seg small" data-key="clock">
+          <button data-v="fixed">9:41</button>
+          <button data-v="real">Actual</button>
+        </div>
+      </div>
+      <label class="row"><span>Batería</span><span class="range"><input type="range" min="1" max="100" data-key="battery"><output id="battout"></output></span></label>
+    </div>
+    <div class="sec">
+      <label class="row"><span>Toque con el mouse</span><input type="checkbox" class="switch" data-key="touch"></label>
+      <label class="row"><span>Teclado en pantalla</span><input type="checkbox" class="switch" data-key="keyboard"></label>
+      <label class="row"><span>Ocultar barras de scroll</span><input type="checkbox" class="switch" data-key="hideScrollbars"></label>
+    </div>
+    <div class="sec">
+      <label class="row"><span>Idioma</span>
+        <select data-key="lang">
+          <option value="">Del navegador</option>
+          <option value="es-PE">Español (Perú)</option>
+          <option value="es-MX">Español (México)</option>
+          <option value="es-ES">Español (España)</option>
+          <option value="en-US">Inglés (EE. UU.)</option>
+          <option value="en-GB">Inglés (Reino Unido)</option>
+          <option value="pt-BR">Portugués (Brasil)</option>
+          <option value="fr-FR">Francés</option>
+          <option value="de-DE">Alemán</option>
+          <option value="it-IT">Italiano</option>
+          <option value="ja-JP">Japonés</option>
+        </select>
+      </label>
+      <label class="row"><span>Ubicación</span><select data-key="geo" id="geosel"></select></label>
+      <div class="row geo-custom"><span>Coordenadas</span>
+        <span class="coords"><input type="number" step="any" data-key="lat" placeholder="Latitud"><input type="number" step="any" data-key="lng" placeholder="Longitud"></span>
+      </div>
+    </div>
+    <div class="sec">
+      <div class="sec-title">Mis dispositivos</div>
+      <div id="mydevs"></div>
+      <p class="hint" id="mydevs-empty">Elige «Tamaño libre», ajusta el tamaño y guárdalo con el botón de marcador.</p>
+    </div>
+  </div>
+
+  <div class="tab" data-tab="preciso" hidden>
+    <div class="sec">
+      <label class="row"><span>Red</span>
+        <select data-key="net">
+          <option value="none">Sin límite</option>
+          <option value="4g">4G</option>
+          <option value="3g-fast">3G rápido</option>
+          <option value="3g-slow">3G lento</option>
+          <option value="offline">Sin conexión</option>
+        </select>
+      </label>
+      <label class="row"><span>CPU</span>
+        <select data-key="cpu">
+          <option value="1">Normal</option>
+          <option value="4">4× más lenta</option>
+          <option value="6">6× más lenta</option>
+        </select>
+      </label>
+      <label class="row"><span>Tema de la web</span>
+        <select data-key="scheme">
+          <option value="auto">Del sistema</option>
+          <option value="light">Claro</option>
+          <option value="dark">Oscuro</option>
+        </select>
+      </label>
+      <p class="hint">El modo preciso abre el dispositivo en su propia ventana con la emulación nativa del navegador: densidad de píxeles, táctil y media queries reales, más red, CPU, tema, idioma y ubicación. Helium muestra un aviso de depuración mientras esa ventana está abierta.</p>
+    </div>
+  </div>
+
+  <div class="tab" data-tab="atajos" hidden>
+    <div class="sec keys">
+      <div><kbd>⌘L</kbd> Dirección</div>
+      <div><kbd>⌘R</kbd> Recargar</div>
+      <div><kbd>R</kbd> Rotar</div>
+      <div><kbd>F</kbd> Marco</div>
+      <div><kbd>S</kbd> Captura</div>
+      <div><kbd>V</kbd> Grabar</div>
+      <div><kbd>P</kbd> Presentación</div>
+      <div><kbd>0</kbd> Ajustar zoom</div>
+      <div><kbd>N</kbd> Nuevo dispositivo</div>
+      <div><kbd>Esc</kbd> Cerrar / salir</div>
+    </div>
+    <p class="hint pad">Arrastra dentro del teléfono para desplazarte como con el dedo; al soltar con impulso sigue deslizándose.</p>
+  </div>
+</div>
+
+<div class="popover menu" id="menu" hidden></div>
+<div id="toast" role="status"></div>
+<div id="countdown" hidden><span></span></div>
+<div id="recdone" hidden>
+  <video muted loop playsinline></video>
+  <div class="rd-info"><b>Video guardado</b><span class="rd-name"></span></div>
+  <button class="rd-open">Ver</button>
+</div>
+
+<template id="tpl-pane">
+  <section class="pane">
+    <div class="pane-bar">
+      <select class="dev" title="Dispositivo"></select>
+      <span class="custom"><input class="cw" type="number" min="200" max="4000" title="Ancho"><span>×</span><input class="ch" type="number" min="200" max="4000" title="Alto"></span>
+      <span class="size"></span>
+      <span class="spacer"></span>
+      <button class="ib sm savedev" title="Guardar como dispositivo"><svg><use href="#i-bookmark"/></svg></button>
+      <button class="ib sm rot" title="Rotar (R)"><svg><use href="#i-rotate"/></svg></button>
+      <button class="ib sm shot" title="Captura"><svg><use href="#i-camera"/></svg></button>
+      <button class="ib sm precise" title="Abrir en modo preciso"><svg><use href="#i-target"/></svg></button>
+      <button class="ib sm close" title="Quitar"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="sizer">
+      <div class="scaler">
+        <div class="device">
+          <i class="hw hw1"></i><i class="hw hw2"></i><i class="hw hw3"></i><i class="hw hw4"></i>
+          <div class="screen">
+            <div class="sys-top"><span class="clock">9:41</span><span class="icons"><svg class="sig"><use href="#i-signal"/></svg><svg class="bat" viewBox="0 0 27 12"><rect x=".5" y=".5" width="22" height="11" rx="3.3" fill="none" stroke="currentColor" opacity=".4"/><rect class="lvl" x="2" y="2" width="19" height="8" rx="1.8" fill="currentColor"/><path d="M24 4v4c.8-.3 1.3-1.1 1.3-2S24.8 4.3 24 4" fill="currentColor" opacity=".45"/></svg></span></div>
+            <div class="br-top"><div class="omni"><svg class="lock"><use href="#i-lock"/></svg><span class="host"></span></div></div>
+            <div class="placeholder">Escribe una dirección arriba</div>
+            <div class="float-bar"><svg class="fb-i"><use href="#i-back"/></svg><div class="fb-addr"><svg class="lock"><use href="#i-lock"/></svg><span class="host"></span></div><svg class="fb-i"><use href="#i-dots"/></svg></div>
+            <div class="sys-bottom"><i></i></div>
+            <i class="home-ov"></i>
+            <div class="kb"></div>
+            <div class="cutout"></div>
+            <div class="progress"></div>
+            <i class="tdot"></i>
+          </div>
+        </div>
+      </div>
+      <div class="grip" title="Arrastra para cambiar el tamaño"></div>
+    </div>
+  </section>
+</template>
+
+<script type="module" src="simulator.js"></script>
+</body>
+</html>

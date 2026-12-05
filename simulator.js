@@ -1,0 +1,1273 @@
+import { DEVICES, ALIASES, PRESETS, GEO, FRAMES, byId, bezelFor, layout, chromeMajor, identity } from './devices.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => r.querySelectorAll(s);
+const ext = typeof chrome !== 'undefined' && !!chrome.runtime?.id;
+const MAJOR = chromeMajor();
+// Sin allow-top-navigation: la página del teléfono no puede sacar al simulador de la pestaña.
+// Chromium avisa de allow-scripts + allow-same-origin, pero aquí el iframe es de otro origen y no puede quitarse el sandbox.
+const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-presentation allow-orientation-lock allow-storage-access-by-user-activation';
+const ALLOW = 'autoplay; clipboard-read; clipboard-write; fullscreen; geolocation; camera; microphone; encrypted-media; picture-in-picture; web-share; screen-wake-lock';
+
+const DEFAULTS = {
+  url: '',
+  panes: [{ deviceId: 'iphone-17-pro', land: false }],
+  zoom: 'fit',
+  mode: 'browser',
+  frame: true,
+  color: 'negro',
+  bg: '',
+  theme: 'auto',
+  touch: true,
+  keyboard: true,
+  hideScrollbars: true,
+  syncNav: true,
+  syncScroll: false,
+  clock: 'fixed',
+  battery: 100,
+  lang: '',
+  geo: 'none',
+  lat: '',
+  lng: '',
+  net: 'none',
+  cpu: '1',
+  scheme: 'auto',
+  recent: [],
+  myDevices: [],
+};
+
+let S = { ...DEFAULTS };
+let panes = [];
+let active = null;
+let uid = 0;
+let ready = false;
+let myMap = new Map();
+
+const stage = $('#stage');
+const panesEl = $('#panes');
+const urlInput = $('#url');
+const tpl = $('#tpl-pane');
+
+/* ---------- utilidades ---------- */
+
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const send = (msg) => (ext ? chrome.runtime.sendMessage(msg) : Promise.resolve({ ok: true }));
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+
+let toastTimer;
+function toast(text, ms = 2200) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+const save = debounce(() => {
+  const data = { ...S, panes: panes.map((p) => ({ deviceId: p.deviceId, land: p.land, cw: p.cw, ch: p.ch })) };
+  try {
+    if (ext) chrome.storage.local.set({ state: data });
+    else localStorage.setItem('vm-state', JSON.stringify(data));
+  } catch {}
+}, 250);
+
+async function load() {
+  try {
+    if (ext) return (await chrome.storage.local.get('state')).state || null;
+    return JSON.parse(localStorage.getItem('vm-state') || 'null');
+  } catch { return null; }
+}
+
+function normalizeUrl(input) {
+  const v = input.trim();
+  if (!v) return '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return v;
+  if (/^(localhost|127\.0\.0\.1|\[::1\]|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/|$)/i.test(v)) return 'http://' + v;
+  if (!/\s/.test(v) && /^[^/]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(v)) return 'https://' + v;
+  return 'https://www.google.com/search?q=' + encodeURIComponent(v);
+}
+const sameUrl = (a, b) => (a || '').replace(/\/$/, '') === (b || '').replace(/\/$/, '');
+const hostOf = (u) => { try { return new URL(u).host || u; } catch { return u || ''; } };
+
+// Convierte cualquier color CSS a [r, g, b] mezclado sobre blanco
+const colorCtx = new OffscreenCanvas(1, 1).getContext('2d');
+function rgbOf(color) {
+  colorCtx.fillStyle = '#fff';
+  colorCtx.fillStyle = color;
+  const v = colorCtx.fillStyle;
+  let r, g, b, a = 1;
+  if (v[0] === '#') { r = parseInt(v.slice(1, 3), 16); g = parseInt(v.slice(3, 5), 16); b = parseInt(v.slice(5, 7), 16); }
+  else [r, g, b, a = 1] = v.match(/[\d.]+/g).map(Number);
+  return [r * a + 255 * (1 - a), g * a + 255 * (1 - a), b * a + 255 * (1 - a)];
+}
+const isDark = (rgb) => (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 < 0.56;
+const css = ([r, g, b]) => `rgb(${Math.round(r)} ${Math.round(g)} ${Math.round(b)})`;
+
+/* ---------- dispositivos ---------- */
+
+function rebuildMyDevices() {
+  myMap = new Map(S.myDevices.map((m) => [m.id, {
+    id: m.id, name: m.name, group: 'Mis dispositivos', w: m.w, h: m.h,
+    dpr: m.os === 'ios' ? 3 : 2.625, os: m.os, frame: 'generic', model: '',
+  }]));
+}
+const deviceOf = (p) => byId.get(ALIASES[p.deviceId] || p.deviceId) || myMap.get(p.deviceId) || byId.get('iphone-17-pro');
+const knownId = (id) => byId.has(ALIASES[id] || id) || myMap.has(id);
+
+function fillDeviceSelect(select, value) {
+  const groups = new Map();
+  for (const d of [...DEVICES, ...myMap.values()]) {
+    if (!groups.has(d.group)) groups.set(d.group, []);
+    groups.get(d.group).push(d);
+  }
+  const frag = document.createDocumentFragment();
+  for (const [g, list] of groups) {
+    const og = el('optgroup', { label: g });
+    for (const d of list) og.append(el('option', { value: d.id, textContent: d.name }));
+    frag.append(og);
+  }
+  select.replaceChildren(frag);
+  select.value = value;
+}
+
+const geoValue = () => {
+  if (S.geo === 'custom') {
+    const lat = parseFloat(S.lat), lng = parseFloat(S.lng);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  }
+  return GEO[S.geo] ? { lat: GEO[S.geo].lat, lng: GEO[S.geo].lng } : null;
+};
+
+function frameConfig(p) {
+  const d = deviceOf(p);
+  const id = identity(d, MAJOR);
+  const touchDevice = d.os !== 'desktop';
+  const L = p.L;
+  return {
+    ua: id.ua, platform: id.platform, vendor: id.vendor, uaData: id.uaData,
+    sw: p.land ? L.sh : L.sw, sh: p.land ? L.sw : L.sh, dpr: d.dpr,
+    touchDevice, touch: S.touch && touchDevice,
+    hideSb: S.hideScrollbars && touchDevice, syncScroll: S.syncScroll,
+    lang: S.lang || null, geo: geoValue(), ptr: touchesVisible(),
+  };
+}
+
+/* hardware: [lado, posición, tamaño] para los cuatro botones */
+const HW = {
+  island: [['L', '17%', 30], ['L', '25%', 58], ['L', '34%', 58], ['R', '28%', 92]],
+  notch: [['L', '17%', 30], ['L', '25%', 58], ['L', '34%', 58], ['R', '28%', 92]],
+  home: [['L', '13%', 26], ['L', '21%', 50], ['L', '30%', 50], ['R', '19%', 50]],
+  punch: [null, ['R', '20%', 90], null, ['R', '38%', 52]],
+  tablet: [null, ['R', '7%', 44], ['R', '12%', 44], ['T', '7%', 52]],
+};
+
+/* ---------- panel de cada dispositivo ---------- */
+
+function createPane(cfg, { animate = true } = {}) {
+  const node = tpl.content.firstElementChild.cloneNode(true);
+  const id0 = knownId(cfg.deviceId) ? (ALIASES[cfg.deviceId] || cfg.deviceId) : 'iphone-17-pro';
+  const p = {
+    uid: ++uid,
+    deviceId: id0,
+    land: !!cfg.land,
+    cw: cfg.cw || 400,
+    ch: cfg.ch || 800,
+    el: node,
+    sizer: $('.sizer', node),
+    scaler: $('.scaler', node),
+    device: $('.device', node),
+    screen: $('.screen', node),
+    select: $('.dev', node),
+    kb: $('.kb', node),
+    tdot: $('.tdot', node),
+    hw: $$('.hw', node),
+    parts: {
+      sysTop: $('.sys-top', node), brTop: $('.br-top', node), sysBottom: $('.sys-bottom', node),
+      floatBar: $('.float-bar', node), homeOv: $('.home-ov', node), progress: $('.progress', node),
+      hosts: $$('.host', node), lvl: $('.lvl', node), clock: $('.clock', node),
+    },
+    iframe: null,
+    url: '',
+    expectUntil: 0,
+    scale: 1,
+    frozenScale: 0,
+    kbOpen: false,
+    kbShift: false,
+  };
+  if (!animate) node.style.animation = 'none';
+  fillDeviceSelect(p.select, p.deviceId);
+
+  p.select.addEventListener('change', () => changeDevice(p, p.select.value));
+  $('.rot', node).addEventListener('click', () => rotate(p));
+  $('.close', node).addEventListener('click', () => removePane(p));
+  $('.shot', node).addEventListener('click', (e) => shotMenu(p, e.currentTarget));
+  $('.precise', node).addEventListener('click', () => openPrecise(p));
+  $('.savedev', node).addEventListener('click', (e) => saveDevicePrompt(p, e.currentTarget));
+  for (const [cls, key] of [['.cw', 'cw'], ['.ch', 'ch']]) {
+    const input = $(cls, node);
+    input.addEventListener('change', () => {
+      p[key] = Math.max(200, Math.min(4000, Math.round(+input.value) || p[key]));
+      render(p);
+      mountFrame(p);
+      save();
+    });
+  }
+  node.addEventListener('pointerdown', () => setActive(p));
+  initGrip(p, $('.grip', node));
+  initKeyboard(p);
+  for (const t of ['pointermove', 'pointerdown', 'pointerup', 'pointerleave']) p.screen.addEventListener(t, (e) => screenPointer(p, e), { passive: true });
+
+  panes.push(p);
+  panesEl.append(node);
+  render(p);
+  mountFrame(p);
+  updatePaneFlags();
+  return p;
+}
+
+function render(p) {
+  const d = deviceOf(p);
+  const framed = S.frame && !p.bare;
+  const f = FRAMES[d.frame];
+  const L = layout(d, p.land, S.mode, p.cw, p.ch);
+  const bz = framed ? bezelFor(d.frame, p.land) : [0, 0, 0, 0];
+  const W = L.sw + bz[1] + bz[3];
+  const H = L.sh + bz[0] + bz[2];
+  p.L = L; p.W = W; p.H = H; p.radius = framed ? f.radius : 0; p.os = d.os;
+
+  if (p.kbOpen) hideKb(p, true);
+  p.el.classList.toggle('is-custom', d.id === 'custom');
+  p.device.className = `device f-${d.frame} os-${d.os}${p.land ? ' land' : ''}${framed ? '' : ' noframe'}`;
+  p.device.dataset.color = S.color;
+  p.device.style.cssText = `width:${W}px;height:${H}px;padding:${bz[0]}px ${bz[1]}px ${bz[2]}px ${bz[3]}px;border-radius:${p.radius}px`;
+  p.scaler.style.width = W + 'px';
+  p.scaler.style.height = H + 'px';
+  p.screen.style.width = L.sw + 'px';
+  p.screen.style.height = L.sh + 'px';
+  p.screen.style.borderRadius = (framed ? f.screenRadius : 0) + 'px';
+
+  const hw = HW[d.frame] || [];
+  p.hw.forEach((b, i) => {
+    const spec = hw[i];
+    b.className = spec ? `hw ${spec[0]}` : 'hw';
+    if (spec) b.style.cssText = `--p:${spec[1]};--s:${spec[2]}px`;
+  });
+
+  const { sysTop, brTop, sysBottom, floatBar, homeOv, progress } = p.parts;
+  show(sysTop, L.status, `top:0;height:${L.status}px`);
+  show(brTop, L.topBar, `top:${L.status}px;height:${L.topBar}px`);
+  show(sysBottom, L.home, `height:${L.home}px`);
+  floatBar.style.display = L.floatBar ? 'flex' : 'none';
+  homeOv.style.display = L.homeOverlay ? 'block' : 'none';
+  progress.style.top = L.top + 'px';
+  if (p.iframe) p.iframe.style.cssText = iframeCss(L);
+  paintStatus(p);
+
+  $('.size', p.el).textContent = `${L.vw} × ${L.vh}`;
+  $('.cw', p.el).value = p.cw;
+  $('.ch', p.el).value = p.ch;
+  applyScale(p);
+}
+
+function show(node, size, cssText) {
+  node.style.cssText = size ? `display:flex;${cssText}` : 'display:none';
+}
+const iframeCss = (L) => `left:${L.left}px;top:${L.top}px;width:${L.vw}px;height:${L.vh}px`;
+
+function clockText() {
+  if (S.clock !== 'real') return '9:41';
+  const d = new Date();
+  return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function paintStatus(p) {
+  const pct = Math.max(1, Math.min(100, +S.battery || 100));
+  p.parts.lvl.setAttribute('width', (19 * pct / 100).toFixed(2));
+  p.parts.lvl.setAttribute('fill', pct <= 20 ? '#ff3b30' : 'currentColor');
+  p.parts.clock.textContent = clockText();
+}
+
+let clockTimer = 0;
+function syncClockTimer() {
+  clearInterval(clockTimer);
+  if (S.clock === 'real') clockTimer = setInterval(() => { for (const p of panes) p.parts.clock.textContent = clockText(); }, 10000);
+}
+
+// Tiñe la barra de estado y la de direcciones con el color de la página, como Safari y Chrome
+function applyTheme(p, color, meta) {
+  const page = rgbOf(color);
+  const pageDark = isDark(page);
+  const bar = p.os === 'android' && !meta ? [255, 255, 255] : page;
+  const barDark = isDark(bar);
+  const s = p.screen.style;
+  s.setProperty('--page-bg', css(page));
+  s.setProperty('--bar-bg', css(bar));
+  s.setProperty('--bar-fg', barDark ? '#fff' : '#000');
+  s.setProperty('--home', pageDark ? '#fff' : '#000');
+  p.screen.classList.toggle('dark-page', pageDark);
+}
+function resetTheme(p) {
+  for (const k of ['--page-bg', '--bar-bg', '--bar-fg', '--home']) p.screen.style.removeProperty(k);
+  p.screen.classList.remove('dark-page');
+}
+
+function fitScale(p) {
+  const bar = document.body.classList.contains('present') ? 0 : 44;
+  const availH = stage.clientHeight - 22 - 44 - bar;
+  const availW = stage.clientWidth - 64;
+  return Math.min(1, availH / p.H, availW / p.W);
+}
+
+function applyScale(p) {
+  const s = p.frozenScale || (S.zoom === 'fit' ? fitScale(p) : +S.zoom / 100);
+  p.scale = s;
+  p.scaler.style.transform = s === 1 ? '' : `scale(${s})`;
+  p.sizer.style.width = Math.round(p.W * s) + 'px';
+  p.sizer.style.height = Math.round(p.H * s) + 'px';
+}
+
+function mountFrame(p) {
+  const f = document.createElement('iframe');
+  f.name = '__vm__' + JSON.stringify(frameConfig(p));
+  f.setAttribute('sandbox', SANDBOX);
+  f.allow = ALLOW;
+  f.style.cssText = iframeCss(p.L);
+  f.addEventListener('load', () => { if (f === p.iframe) endProgress(p); });
+  if (p.kbOpen) hideKb(p, true);
+  if (p.iframe) p.iframe.replaceWith(f);
+  else p.screen.insertBefore(f, p.parts.floatBar);
+  p.iframe = f;
+  resetTheme(p);
+  const url = p.url || S.url;
+  if (url && ready) go(p, url, true);
+}
+
+function go(p, url, fresh = false) {
+  p.url = url;
+  p.expectUntil = Date.now() + 4000;
+  p.el.classList.add('has-url');
+  setHost(p, url);
+  startProgress(p);
+  if (fresh || !p.iframe.src) p.iframe.src = url;
+  else {
+    try { p.iframe.contentWindow.location.href = url; } catch { p.iframe.src = url; }
+  }
+}
+
+function setHost(p, url) {
+  const h = hostOf(url).replace(/^www\./, '');
+  for (const n of p.parts.hosts) n.textContent = h;
+}
+
+function startProgress(p) {
+  const bar = p.parts.progress;
+  p.progressAnim?.cancel();
+  p.progressAnim = bar.animate(
+    [{ transform: 'scaleX(0)', opacity: 1 }, { transform: 'scaleX(.3)', opacity: 1, offset: .1 }, { transform: 'scaleX(.88)', opacity: 1 }],
+    { duration: 9000, easing: 'cubic-bezier(.1,.7,.2,1)', fill: 'forwards' },
+  );
+}
+function endProgress(p) {
+  const bar = p.parts.progress;
+  if (!p.progressAnim) return;
+  const from = getComputedStyle(bar).transform;
+  p.progressAnim.cancel();
+  p.progressAnim = bar.animate(
+    [{ transform: from, opacity: 1 }, { transform: 'scaleX(1)', opacity: 1, offset: .6 }, { transform: 'scaleX(1)', opacity: 0 }],
+    { duration: 380, easing: 'ease-out', fill: 'forwards' },
+  );
+  p.progressAnim.onfinish = () => { p.progressAnim = null; };
+}
+
+async function changeDevice(p, id) {
+  const prev = deviceOf(p);
+  if (id === 'custom' && prev.id !== 'custom') {
+    p.cw = p.L.sw; p.ch = p.L.sh; p.land = false;
+  }
+  p.deviceId = id;
+  render(p);
+  if (p === panes[0]) await syncRules();
+  mountFrame(p);
+  save();
+}
+
+function rotate(p) {
+  const before = p.scale;
+  p.land = !p.land;
+  render(p);
+  // La animación usa solo transform (compositor): sin reflow mientras gira
+  const k = (before / p.scale).toFixed(4);
+  p.device.animate(
+    [{ transform: `rotate(${p.land ? 90 : -90}deg) scale(${k})` }, { transform: 'none' }],
+    { duration: 420, easing: 'cubic-bezier(.3,.9,.25,1)' },
+  );
+  save();
+}
+
+function removePane(p) {
+  if (panes.length === 1) return;
+  if (rec && rec.spec.pane === p) stopRecording();
+  const first = panes[0] === p;
+  panes = panes.filter((x) => x !== p);
+  p.el.classList.add('leaving');
+  p.el.addEventListener('animationend', () => p.el.remove(), { once: true });
+  if (active === p) setActive(panes[0]);
+  updatePaneFlags();
+  if (first) syncRules();
+  save();
+}
+
+function updatePaneFlags() {
+  for (const p of panes) p.el.classList.toggle('only', panes.length === 1);
+}
+
+function setActive(p) {
+  if (active === p) return;
+  active?.el.classList.remove('active');
+  active = p;
+  if (panes.length > 1) p.el.classList.add('active');
+  if (p.url && document.activeElement !== urlInput) urlInput.value = p.url;
+}
+
+/* ---------- redimensionar arrastrando ---------- */
+
+function initGrip(p, grip) {
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    if (p.deviceId !== 'custom') {
+      p.cw = p.L.sw; p.ch = p.L.sh; p.land = false;
+      p.deviceId = 'custom';
+      p.select.value = 'custom';
+      render(p);
+    }
+    p.frozenScale = p.scale;
+    const x0 = e.clientX, y0 = e.clientY, w0 = p.cw, h0 = p.ch;
+    let raf = 0;
+    document.body.classList.add('resizing');
+    const move = (ev) => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        p.cw = Math.max(200, Math.round(w0 + (ev.clientX - x0) / p.scale));
+        p.ch = Math.max(200, Math.round(h0 + (ev.clientY - y0) / p.scale));
+        render(p);
+      });
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      document.body.classList.remove('resizing');
+      p.frozenScale = 0;
+      render(p);
+      if (p === panes[0]) syncRules();
+      mountFrame(p);
+      save();
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('lostpointercapture', up, { once: true });
+  });
+}
+
+/* ---------- teclado en pantalla ---------- */
+
+const KB_LAYERS = {
+  letters: ['qwertyuiop', 'asdfghjklñ', 'zxcvbnm'],
+  nums: ['1234567890', '-/:;()$&@"', ".,?!'"],
+  syms: ['[]{}#%^*+=', '_\\|~<>€£¥•', ".,?!'"],
+};
+const ENTER_LABEL = { go: 'ir', search: 'buscar', send: 'enviar', next: 'siguiente', done: 'OK', previous: 'anterior' };
+
+function key(cls, attrs, content) {
+  const b = el('button', { className: 'k ' + cls, tabIndex: -1 });
+  for (const [k, v] of Object.entries(attrs)) b.dataset[k] = v;
+  if (typeof content === 'string') b.textContent = content;
+  else b.append(content);
+  return b;
+}
+const icon = (id) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.innerHTML = `<use href="#${id}"/>`; return s; };
+
+function buildKb(p, layer) {
+  const ios = p.os !== 'android';
+  const rows = KB_LAYERS[layer];
+  const kb = p.kb;
+  kb.replaceChildren();
+  kb.classList.toggle('upper', p.kbShift && layer === 'letters');
+  const row = (...keys) => { const r = el('div', { className: 'kr' }); r.append(...keys); kb.append(r); return r; };
+  row(...[...rows[0]].map((c) => key('ch', { k: c }, c)));
+  row(...[...rows[1]].map((c) => key('ch', { k: c }, c)));
+  const left = layer === 'letters'
+    ? key('sp wide shift' + (p.kbShift ? ' on' : ''), { a: 'shift' }, icon('i-shift'))
+    : key('sp wide', { a: 'mode', to: layer === 'nums' ? 'syms' : 'nums' }, layer === 'nums' ? '#+=' : '123');
+  row(left, ...[...rows[2]].map((c) => key('ch', { k: c }, c)), key('sp wide', { a: 'bksp' }, icon('i-bksp')));
+  const modeKey = key('sp mode', { a: 'mode', to: layer === 'letters' ? 'nums' : 'letters' }, layer === 'letters' ? (ios ? '123' : '?123') : 'ABC');
+  const label = ENTER_LABEL[p.kbEnter] || (ios ? 'intro' : '↵');
+  const enter = key('sp enter' + (ENTER_LABEL[p.kbEnter] && p.kbEnter !== 'next' ? ' go' : ''), { a: 'enter' }, label);
+  if (ios) row(modeKey, key('space', { k: ' ' }, 'espacio'), enter);
+  else row(modeKey, key('ch', { k: ',' }, ','), key('space', { k: ' ' }, 'Español'), key('ch', { k: '.' }, '.'), enter);
+  const footH = ios ? (p.land ? 22 : 48) : 6;
+  kb.append(el('div', { className: 'foot', style: `height:${footH}px` }));
+  p.kbLayer = layer;
+}
+
+function sendKey(p, k) {
+  p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'key', k }, '*');
+}
+
+function initKeyboard(p) {
+  const kb = p.kb;
+  let repeat = 0;
+  const stop = () => {
+    clearTimeout(repeat); clearInterval(repeat); repeat = 0;
+    for (const k of kb.querySelectorAll('.down')) k.classList.remove('down');
+  };
+  kb.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); // mantiene el foco dentro de la página del teléfono
+    const k = e.target.closest('.k');
+    if (!k) return;
+    k.classList.add('down');
+    const a = k.dataset.a;
+    if (k.dataset.k != null) {
+      let ch = k.dataset.k;
+      if (p.kbShift && p.kbLayer === 'letters') ch = ch.toUpperCase();
+      sendKey(p, ch);
+      if (p.kbShift && p.kbLayer === 'letters') { p.kbShift = false; kb.classList.remove('upper'); kb.querySelector('.shift')?.classList.remove('on'); }
+    } else if (a === 'bksp') {
+      sendKey(p, '\b');
+      repeat = setTimeout(() => { repeat = setInterval(() => sendKey(p, '\b'), 70); }, 420);
+    } else if (a === 'enter') {
+      sendKey(p, '\n');
+    } else if (a === 'shift') {
+      p.kbShift = !p.kbShift;
+      kb.classList.toggle('upper', p.kbShift);
+      k.classList.toggle('on', p.kbShift);
+    } else if (a === 'mode') {
+      buildKb(p, k.dataset.to);
+    }
+  });
+  kb.addEventListener('pointerup', stop);
+  kb.addEventListener('pointerleave', stop);
+  kb.addEventListener('pointercancel', stop);
+}
+
+function showKb(p, info) {
+  if (!S.keyboard || p.os === 'desktop') return;
+  p.kbEnter = info.enter || '';
+  p.kbShift = false;
+  buildKb(p, info.numeric ? 'nums' : 'letters');
+  const L = p.L;
+  const android = p.os === 'android';
+  p.kb.style.bottom = android ? L.home + 'px' : '0px';
+  p.kb.classList.add('open');
+  p.screen.classList.add('kb-open');
+  p.kbOpen = true;
+  const h = p.kb.offsetHeight;
+  if (android) {
+    // Android reduce el viewport; iOS superpone el teclado
+    p.iframe.style.height = Math.max(120, L.vh - h + (L.bottom - L.home)) + 'px';
+    requestAnimationFrame(() => p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'kbh', h: 1 }, '*'));
+  } else {
+    const below = L.sh - (L.top + L.vh);
+    p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'kbh', h: Math.max(0, h - below) }, '*');
+  }
+}
+
+function hideKb(p, instant = false) {
+  if (!p.kbOpen) return;
+  p.kbOpen = false;
+  if (instant) {
+    p.kb.style.transition = 'none';
+    p.kb.classList.remove('open');
+    p.kb.offsetHeight;
+    p.kb.style.transition = '';
+  } else p.kb.classList.remove('open');
+  p.screen.classList.remove('kb-open');
+  if (p.iframe) p.iframe.style.height = p.L.vh + 'px';
+}
+
+/* ---------- navegación ---------- */
+
+function navigate(raw) {
+  const url = normalizeUrl(raw);
+  if (!url) return;
+  S.url = url;
+  urlInput.value = url;
+  S.recent = [url, ...S.recent.filter((u) => u !== url)].slice(0, 20);
+  renderRecent();
+  for (const p of panes) go(p, url);
+  save();
+}
+
+function renderRecent() {
+  $('#recent').replaceChildren(...S.recent.map((u) => el('option', { value: u })));
+}
+
+function reloadAll() {
+  for (const p of panes) {
+    const url = p.url || S.url;
+    if (!url) continue;
+    startProgress(p);
+    try { p.iframe.contentWindow.location.replace(url); } catch { p.iframe.src = url; }
+  }
+}
+
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (!m || m.__vm !== 1) return;
+  const p = panes.find((x) => x.iframe && x.iframe.contentWindow === e.source);
+  if (!p) return;
+  switch (m.t) {
+    case 'nav': onNav(p, m); break;
+    case 'focus': setActive(p); break;
+    case 'theme': applyTheme(p, m.color, m.meta); break;
+    case 'ptr':
+      if (!touchesVisible()) break;
+      if (m.out) p.tdot.classList.remove('show', 'down');
+      else moveDot(p, p.L.left + m.x, p.L.top + m.y, m.d);
+      break;
+    case 'kb': if (m.show) showKb(p, m); else hideKb(p); break;
+    case 'scroll':
+      if (S.syncScroll) for (const q of panes) if (q !== p) q.iframe.contentWindow?.postMessage({ __vm: 1, t: 'scroll', x: m.x, y: m.y }, '*');
+      break;
+  }
+});
+
+function onNav(p, m) {
+  const changed = !sameUrl(p.url, m.url);
+  p.url = m.url;
+  setHost(p, m.url);
+  if (p === active || panes.length === 1) {
+    if (document.activeElement !== urlInput) urlInput.value = m.url;
+    if (m.title) document.title = `${m.title} · Vista Móvil`;
+  }
+  if (!changed) return;
+  if (p.kbOpen) hideKb(p);
+  if (S.syncNav && panes.length > 1 && Date.now() > p.expectUntil && !sameUrl(m.url, S.url)) {
+    S.url = m.url;
+    for (const q of panes) if (q !== p && !sameUrl(q.url, m.url)) go(q, m.url);
+  }
+  if (p === active || panes.length === 1) { S.url = m.url; save(); }
+}
+
+async function syncRules(deviceId = panes[0]?.deviceId) {
+  if (!ext || !deviceId) return;
+  const id = identity(deviceOf({ deviceId }), MAJOR);
+  await send({ type: 'rules', ua: id.ua || null, os: id.os, lang: S.lang || null });
+}
+
+/* ---------- capturas ---------- */
+
+async function capturePane(p, withFrame) {
+  if (!ext) { toast('Las capturas funcionan dentro de la extensión'); return null; }
+  closePopovers();
+  const target = withFrame && S.frame ? p.device : p.screen;
+  // Sube temporalmente la escala a la mayor que quepa en pantalla para obtener más resolución
+  const maxS = Math.min(1, (stage.clientHeight - 24) / p.H, (stage.clientWidth - 24) / p.W);
+  const boosted = maxS > p.scale + 0.01;
+  if (boosted) { p.frozenScale = maxS; applyScale(p); }
+  target.scrollIntoView({ block: 'center', inline: 'center' });
+  await nextFrame();
+  if (boosted) await wait(120);
+  let blob = null;
+  try {
+    const dataUrl = await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'png' });
+    const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    const k = img.width / innerWidth;
+    const r = target.getBoundingClientRect();
+    const sr = stage.getBoundingClientRect();
+    const x = Math.max(r.left, sr.left), y = Math.max(r.top, sr.top);
+    const w = Math.min(r.right, sr.right) - x, h = Math.min(r.bottom, sr.bottom) - y;
+    const cv = new OffscreenCanvas(Math.round(w * k), Math.round(h * k));
+    const ctx = cv.getContext('2d');
+    const rad = (target === p.device ? p.radius : 0) * p.scale * k;
+    if (rad) { ctx.beginPath(); ctx.roundRect(0, 0, cv.width, cv.height, rad); ctx.clip(); }
+    ctx.drawImage(img, x * k, y * k, w * k, h * k, 0, 0, cv.width, cv.height);
+    blob = await cv.convertToBlob({ type: 'image/png' });
+    if (w < r.width - 1 || h < r.height - 1) toast('El dispositivo no cabe completo: baja el zoom para capturarlo entero');
+  } catch (err) {
+    toast('No se pudo capturar: ' + (err?.message || err));
+  } finally {
+    if (boosted) { p.frozenScale = 0; applyScale(p); }
+  }
+  return blob;
+}
+
+function fileName(suffix, ext = 'png') {
+  const host = hostOf(S.url).replace(/^www\./, '').replace(/[^a-z0-9.-]/gi, '') || 'vista-movil';
+  const d = new Date();
+  const ts = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
+  return `${host}-${suffix}-${ts}.${ext}`;
+}
+
+function download(blob, name) {
+  const a = el('a', { href: URL.createObjectURL(blob), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+async function shoot(p, withFrame, copy) {
+  const blob = await capturePane(p, withFrame);
+  if (!blob) return;
+  if (copy) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      toast('Captura copiada');
+    } catch { download(blob, fileName(p.deviceId)); toast('No se pudo copiar, se descargó'); }
+  } else {
+    download(blob, fileName(p.deviceId));
+  }
+}
+
+async function shootAll() {
+  if (panes.length === 1) return shoot(panes[0], true, false);
+  const shots = [];
+  for (const [i, p] of panes.entries()) {
+    if (i) await wait(550); // Chromium permite 2 capturas por segundo
+    const b = await capturePane(p, true);
+    if (b) shots.push(await createImageBitmap(b));
+  }
+  if (!shots.length) return;
+  const gap = Math.round(shots[0].height * 0.05);
+  const W = shots.reduce((s, b) => s + b.width, 0) + gap * (shots.length - 1);
+  const H = Math.max(...shots.map((b) => b.height));
+  const cv = new OffscreenCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  let x = 0;
+  for (const b of shots) { ctx.drawImage(b, x, H - b.height); x += b.width + gap; }
+  download(await cv.convertToBlob({ type: 'image/png' }), fileName('todos'));
+}
+
+/* ---------- grabación de video ---------- */
+
+let rec = null;
+const touchesVisible = () => !!rec || document.body.classList.contains('present');
+
+function setPointerTracking() {
+  const on = touchesVisible();
+  for (const p of panes) {
+    p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'ptr', on }, '*');
+    if (!on) p.tdot.classList.remove('show', 'down');
+  }
+}
+
+function moveDot(p, x, y, down) {
+  p.tdot.style.transform = `translate3d(${x}px,${y}px,0)`;
+  p.tdot.classList.add('show');
+  p.tdot.classList.toggle('down', down);
+}
+
+// Toques sobre el teclado en pantalla (fuera del iframe)
+function screenPointer(p, e) {
+  if (!touchesVisible() || e.target === p.iframe) return;
+  if (e.type === 'pointerleave') { p.tdot.classList.remove('show', 'down'); return; }
+  const r = p.screen.getBoundingClientRect();
+  moveDot(p, (e.clientX - r.left) / p.scale, (e.clientY - r.top) / p.scale, (e.buttons & 1) === 1);
+}
+
+function recMenu(anchor) {
+  if (rec) return stopRecording();
+  const p = active || panes[0];
+  showMenu(anchor, [
+    { label: 'Grabar video' },
+    { text: `Grabar ${deviceOf(p).name}`, run: () => startRecording({ kind: 'device', pane: p }) },
+    { text: 'Grabar solo la pantalla', run: () => startRecording({ kind: 'screen', pane: p }) },
+    ...(panes.length > 1 ? [{ text: 'Grabar todos los dispositivos', run: () => startRecording({ kind: 'all' }) }] : []),
+  ]);
+}
+
+function recTarget(spec) {
+  return spec.kind === 'all' ? panesEl : spec.pane.sizer;
+}
+
+async function startRecording(spec) {
+  if (rec) return;
+  closePopovers();
+  // Solo pantalla: el marco se oculta antes de iniciar la captura (como una grabación de iOS).
+  // Si el layout cambia con la captura ya activa, Chromium dimensiona mal los iframes de otro origen.
+  const bare = spec.kind === 'screen' ? spec.pane : null;
+  const prevFrozen = bare?.frozenScale || 0;
+  if (bare) { bare.frozenScale = bare.scale; bare.bare = true; render(bare); }
+  const unbare = () => { if (bare) { bare.bare = false; bare.frozenScale = prevFrozen; render(bare); } };
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 60, max: 60 }, displaySurface: 'browser' },
+      audio: { suppressLocalAudioPlayback: false },
+      preferCurrentTab: true,
+      selfBrowserSurface: 'include',
+      surfaceSwitching: 'exclude',
+      systemAudio: 'exclude',
+      monitorTypeSurfaces: 'exclude',
+    });
+  } catch (err) {
+    unbare();
+    toast(err?.name === 'NotAllowedError' ? 'Grabación cancelada' : 'No se pudo grabar: ' + (err?.message || err));
+    return;
+  }
+  const target = recTarget(spec);
+  const [track] = stream.getVideoTracks();
+  track.contentHint = 'motion';
+  rec = { spec, target, stream, track, prevFrozen, mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null };
+  target.style.setProperty('--rec-bg', S.bg || getComputedStyle(document.body).backgroundColor);
+  target.classList.add('rec-target');
+  if (bare) target.classList.add('rec-tight');
+  if (spec.kind === 'all') document.body.classList.add('rec-all');
+  track.addEventListener('ended', stopRecording);
+
+  // Element Capture graba solo el dispositivo: menús o avisos encima no salen en el video
+  // el recorte se fija sobre el layout ya asentado
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  let captured = false;
+  try {
+    if (window.RestrictionTarget && track.restrictTo) { await track.restrictTo(await RestrictionTarget.fromElement(target)); captured = true; }
+  } catch {}
+  if (!captured) {
+    try { if (window.CropTarget && track.cropTo) await track.cropTo(await CropTarget.fromElement(target)); } catch {}
+  }
+  setPointerTracking();
+  updateRecUi();
+
+  const go = await countdown(target);
+  if (!rec || !go) { cleanupRecording(); toast('Grabación cancelada'); return; }
+
+  // avc3 admite cambios de resolución durante la grabación (avc1 no)
+  const types = ['video/mp4;codecs=avc3.640033,mp4a.40.2', 'video/mp4;codecs=avc3.640033', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp9', 'video/webm'];
+  const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  const r = target.getBoundingClientRect();
+  const px = r.width * r.height * devicePixelRatio * devicePixelRatio;
+  const videoBitsPerSecond = Math.round(Math.min(25e6, Math.max(6e6, px * 60 * 0.1)));
+  const mr = new MediaRecorder(stream, { mimeType, videoBitsPerSecond, audioBitsPerSecond: 160000 });
+  const chunks = [];
+  mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  mr.onstop = () => finishRecording(chunks, mr.mimeType || mimeType || 'video/webm');
+  mr.start(1000);
+  rec.mr = mr;
+  rec.t0 = performance.now();
+  rec.timer = setInterval(updateRecUi, 250);
+  updateRecUi();
+}
+
+function countdown(target) {
+  return new Promise((resolve) => {
+    const box = $('#countdown');
+    const num = $('span', box);
+    const r = target.getBoundingClientRect();
+    const sr = stage.getBoundingClientRect();
+    const cx = (Math.max(r.left, sr.left) + Math.min(r.right, sr.right)) / 2;
+    const cy = (Math.max(r.top, sr.top) + Math.min(r.bottom, sr.bottom)) / 2;
+    box.style.left = cx + 'px';
+    box.style.top = cy + 'px';
+    box.hidden = false;
+    let n = 3;
+    let timer = 0;
+    const done = (ok) => {
+      clearTimeout(timer);
+      box.hidden = true;
+      box.onclick = null;
+      if (rec) rec.cancelCountdown = null;
+      resolve(ok);
+    };
+    const tick = () => {
+      if (!rec) return done(false);
+      if (n === 0) return done(true);
+      num.textContent = n--;
+      num.style.animation = 'none';
+      void num.offsetWidth;
+      num.style.animation = '';
+      timer = setTimeout(tick, 1000);
+    };
+    box.onclick = () => done(true); // clic para empezar ya
+    rec.cancelCountdown = () => done(false);
+    tick();
+  });
+}
+
+function stopRecording() {
+  if (!rec) return;
+  if (!rec.mr) { rec.cancelCountdown?.(); return; }
+  if (rec.mr.state !== 'inactive') rec.mr.stop();
+}
+
+function togglePause() {
+  if (!rec?.mr || rec.mr.state === 'inactive') return;
+  if (rec.paused) { rec.mr.resume(); rec.t0 = performance.now(); }
+  else { rec.mr.pause(); rec.elapsed += performance.now() - rec.t0; }
+  rec.paused = !rec.paused;
+  updateRecUi();
+}
+
+function cleanupRecording() {
+  if (!rec) return;
+  clearInterval(rec.timer);
+  rec.stream.getTracks().forEach((t) => t.stop());
+  rec.target.classList.remove('rec-target', 'rec-tight');
+  const bare = rec.spec.pane?.bare;
+  if (bare) { rec.spec.pane.bare = false; rec.spec.pane.frozenScale = rec.prevFrozen || 0; }
+  rec.target.style.removeProperty('--rec-bg');
+  document.body.classList.remove('rec-all');
+  const pane = rec.spec.pane;
+  rec = null;
+  if (bare && pane.el.isConnected) render(pane);
+  setPointerTracking();
+  updateRecUi();
+}
+
+function finishRecording(chunks, type) {
+  cleanupRecording();
+  if (!chunks.length) { toast('No se grabó nada'); return; }
+  const blob = new Blob(chunks, { type });
+  const name = fileName('video', type.includes('mp4') ? 'mp4' : 'webm');
+  download(blob, name);
+  showRecDone(blob, name);
+}
+
+function updateRecUi() {
+  const pill = $('#recpill');
+  $('#recbtn').hidden = !!rec;
+  pill.hidden = !rec?.mr;
+  if (!rec?.mr) return;
+  const ms = rec.elapsed + (rec.paused ? 0 : performance.now() - rec.t0);
+  const sec = Math.floor(ms / 1000);
+  const text = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  const t = $('.t', pill);
+  if (t.textContent !== text) t.textContent = text;
+  pill.classList.toggle('paused', rec.paused);
+  const pb = $('#recpause');
+  pb.title = rec.paused ? 'Reanudar' : 'Pausar';
+  $('use', pb).setAttribute('href', rec.paused ? '#i-play' : '#i-pause');
+}
+
+let doneTimer = 0;
+function showRecDone(blob, name) {
+  const card = $('#recdone');
+  const video = $('video', card);
+  const url = URL.createObjectURL(blob);
+  if (card.url) setTimeout(URL.revokeObjectURL, 300000, card.url);
+  card.url = url;
+  video.src = url;
+  video.play().catch(() => {});
+  $('.rd-name', card).textContent = name;
+  card.classList.remove('out');
+  card.hidden = false;
+  const hide = () => {
+    card.classList.add('out');
+    card.addEventListener('animationend', () => { card.hidden = true; video.pause(); video.removeAttribute('src'); video.load(); }, { once: true });
+  };
+  clearTimeout(doneTimer);
+  doneTimer = setTimeout(hide, 7000);
+  card.onmouseenter = () => clearTimeout(doneTimer);
+  card.onmouseleave = () => { doneTimer = setTimeout(hide, 2500); };
+  $('.rd-open', card).onclick = () => window.open(url, '_blank');
+}
+
+/* ---------- modo preciso ---------- */
+
+async function openPrecise(p) {
+  if (!ext) return toast('El modo preciso funciona dentro de la extensión');
+  const url = p.url || S.url;
+  if (!url) return toast('Primero abre una dirección');
+  const d = deviceOf(p);
+  const id = identity(d, MAJOR);
+  const cfg = frameConfig(p);
+  const r = await send({
+    type: 'precise',
+    p: {
+      url, vw: p.L.vw, vh: p.L.vh, sw: cfg.sw, sh: cfg.sh, dpr: d.dpr, land: p.land,
+      ua: id.ua, platform: id.platform, uaData: id.uaData,
+      mobile: d.os === 'ios' || d.os === 'android', touchDevice: cfg.touchDevice,
+      touch: S.touch, net: S.net, cpu: +S.cpu, scheme: S.scheme,
+      lang: S.lang || null, geo: cfg.geo,
+      availW: screen.availWidth, availH: screen.availHeight,
+    },
+  });
+  if (r?.error) toast('Modo preciso: ' + r.error);
+}
+
+/* ---------- popovers y menús ---------- */
+
+function openPopover(pop, anchor) {
+  const wasOpen = !pop.hidden && pop.anchor === anchor;
+  closePopovers();
+  if (wasOpen) return;
+  pop.hidden = false;
+  pop.anchor = anchor;
+  const a = anchor.getBoundingClientRect();
+  const w = pop.offsetWidth;
+  const left = Math.max(8, Math.min(innerWidth - w - 8, a.right - w));
+  pop.style.left = left + 'px';
+  pop.style.top = a.bottom + 6 + 'px';
+  pop.style.transformOrigin = `${a.left + a.width / 2 - left}px top`;
+  const maxH = innerHeight - a.bottom - 16;
+  pop.style.maxHeight = maxH + 'px';
+  pop.style.overflowY = 'auto';
+  anchor.classList.add('on');
+}
+
+function closePopovers() {
+  for (const pop of $$('.popover')) {
+    if (pop.hidden) continue;
+    pop.hidden = true;
+    pop.anchor?.classList.remove('on');
+    pop.anchor = null;
+  }
+}
+
+function showMenu(anchor, items) {
+  const menu = $('#menu');
+  menu.replaceChildren();
+  for (const it of items) {
+    if (it === '-') { menu.append(el('hr')); continue; }
+    if (it.label) { menu.append(el('div', { className: 'label', textContent: it.label })); continue; }
+    if (it.node) { menu.append(it.node); continue; }
+    const b = el('button', { textContent: it.text });
+    b.addEventListener('click', () => { closePopovers(); it.run(); });
+    menu.append(b);
+  }
+  openPopover(menu, anchor);
+}
+
+function shotMenu(p, anchor) {
+  setActive(p);
+  showMenu(anchor, [
+    { text: 'Descargar con marco', run: () => shoot(p, true, false) },
+    { text: 'Descargar solo pantalla', run: () => shoot(p, false, false) },
+    '-',
+    { text: 'Copiar con marco', run: () => shoot(p, true, true) },
+    { text: 'Copiar solo pantalla', run: () => shoot(p, false, true) },
+  ]);
+}
+
+function saveDevicePrompt(p, anchor) {
+  const name = el('input', { type: 'text', value: `Mi dispositivo ${p.cw}×${p.ch}`, maxLength: 40 });
+  const os = el('select');
+  os.append(el('option', { value: 'android', textContent: 'Android' }), el('option', { value: 'ios', textContent: 'iOS' }));
+  const cancel = el('button', { type: 'button', textContent: 'Cancelar' });
+  const ok = el('button', { type: 'submit', className: 'primary', textContent: 'Guardar' });
+  const form = el('form', {},
+    el('div', { className: 'label', textContent: `Guardar ${p.cw} × ${p.ch}` }), name,
+    el('div', { className: 'row' }, el('span', { textContent: 'Sistema' }), os),
+    el('div', { className: 'actions' }, cancel, ok));
+  cancel.addEventListener('click', closePopovers);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const dev = { id: 'my-' + Date.now().toString(36), name: name.value.trim() || 'Mi dispositivo', w: p.cw, h: p.ch, os: os.value };
+    S.myDevices = [...S.myDevices, dev];
+    rebuildMyDevices();
+    for (const q of panes) fillDeviceSelect(q.select, q.deviceId);
+    closePopovers();
+    changeDevice(p, dev.id);
+    p.select.value = dev.id;
+    renderMyDevices();
+    toast('Dispositivo guardado');
+  });
+  showMenu(anchor, [{ node: form }]);
+  name.focus();
+  name.select();
+}
+
+function renderMyDevices() {
+  const box = $('#mydevs');
+  box.replaceChildren(...S.myDevices.map((m) => {
+    const del = el('button', { className: 'ib sm', title: 'Eliminar' }, icon('i-x'));
+    del.addEventListener('click', () => {
+      S.myDevices = S.myDevices.filter((x) => x.id !== m.id);
+      rebuildMyDevices();
+      for (const p of panes) {
+        if (p.deviceId === m.id) { p.deviceId = 'custom'; p.cw = m.w; p.ch = m.h; render(p); }
+        fillDeviceSelect(p.select, p.deviceId);
+      }
+      renderMyDevices();
+      save();
+    });
+    return el('div', { className: 'mydev' }, el('span', { textContent: m.name }), el('span', { textContent: `${m.w} × ${m.h}` }), del);
+  }));
+  $('#mydevs-empty').hidden = S.myDevices.length > 0;
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('.popover') && !e.target.closest('.on')) closePopovers();
+});
+addEventListener('blur', () => {
+  const a = document.activeElement;
+  if (!a?.closest?.('.popover')) closePopovers();
+});
+
+/* ---------- ajustes ---------- */
+
+const LAYOUT_KEYS = new Set(['mode', 'frame', 'color', 'battery', 'clock']);
+const RELOAD_KEYS = new Set(['touch', 'hideScrollbars', 'syncScroll', 'lang', 'geo', 'lat', 'lng']);
+
+async function setSetting(key, value) {
+  if (S[key] === value) return;
+  S[key] = value;
+  reflectSettings();
+  if (LAYOUT_KEYS.has(key)) panes.forEach(render);
+  if (key === 'lang') await syncRules();
+  if (RELOAD_KEYS.has(key)) {
+    if ((key === 'lat' || key === 'lng') && S.geo !== 'custom') { save(); return; }
+    panes.forEach(mountFrame);
+  }
+  if (key === 'keyboard' && !value) panes.forEach((p) => hideKb(p));
+  save();
+}
+
+function reflectSettings() {
+  for (const node of $$('#settings [data-key]')) {
+    const k = node.dataset.key;
+    if (node.classList.contains('seg') || node.classList.contains('swatches')) {
+      for (const b of node.querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === String(S[k]));
+    } else if (node.type === 'checkbox') node.checked = !!S[k];
+    else if (document.activeElement !== node) node.value = String(S[k] ?? '');
+  }
+  $('#zoom').value = String(S.zoom);
+  $('#battout').textContent = `${S.battery} %`;
+  $('.geo-custom').hidden = S.geo !== 'custom';
+  if (S.theme === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = S.theme;
+  stage.style.background = S.bg || '';
+  if (S.bg) $('#bgpick').value = S.bg;
+  syncClockTimer();
+}
+
+function initSettings() {
+  const geo = $('#geosel');
+  geo.append(el('option', { value: 'none', textContent: 'Real (sin simular)' }));
+  for (const [k, v] of Object.entries(GEO)) if (v) geo.append(el('option', { value: k, textContent: v.name }));
+  geo.append(el('option', { value: 'custom', textContent: 'Personalizada…' }));
+
+  const box = $('#settings');
+  box.addEventListener('change', (e) => {
+    const n = e.target;
+    if (n.id === 'bgpick') { setSetting('bg', n.value); return; }
+    if (!n.dataset.key) return;
+    const v = n.type === 'checkbox' ? n.checked : n.type === 'range' ? +n.value : n.value;
+    setSetting(n.dataset.key, v);
+  });
+  box.addEventListener('input', (e) => {
+    const n = e.target;
+    if (n.type === 'range' && n.dataset.key) setSetting(n.dataset.key, +n.value);
+    if (n.id === 'bgpick') { S.bg = n.value; stage.style.background = n.value; }
+  });
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (b) setSetting(b.parentElement.dataset.key, b.dataset.v);
+    const t = e.target.closest('#settabs button');
+    if (t) {
+      for (const x of $$('#settabs button')) x.classList.toggle('on', x === t);
+      for (const pane of $$('#settings .tab')) pane.hidden = pane.dataset.tab !== t.dataset.tab;
+    }
+  });
+}
+
+/* ---------- barra superior ---------- */
+
+$('#urlform').addEventListener('submit', (e) => { e.preventDefault(); navigate(urlInput.value); urlInput.blur(); });
+urlInput.addEventListener('focus', () => urlInput.select());
+urlInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { urlInput.value = active?.url || S.url; urlInput.blur(); } });
+$('#back').addEventListener('click', () => history.back());
+$('#fwd').addEventListener('click', () => history.forward());
+$('#reload').addEventListener('click', reloadAll);
+$('#opentab').addEventListener('click', () => {
+  const url = active?.url || S.url;
+  if (url) window.open(url, '_blank');
+});
+$('#add').addEventListener('click', addDevice);
+$('#presets').addEventListener('click', (e) => {
+  showMenu(e.currentTarget, [
+    { label: 'Combinaciones' },
+    ...PRESETS.map((pr) => ({ text: pr.name, run: () => applyPreset(pr.devices) })),
+  ]);
+});
+$('#zoom').addEventListener('change', (e) => { S.zoom = e.target.value; panes.forEach(applyScale); save(); });
+$('#shotall').addEventListener('click', shootAll);
+$('#recbtn').addEventListener('click', (e) => recMenu(e.currentTarget));
+$('#recstop').addEventListener('click', stopRecording);
+$('#recpause').addEventListener('click', togglePause);
+$('#presentbtn').addEventListener('click', togglePresent);
+$('#settingsbtn').addEventListener('click', (e) => { renderMyDevices(); openPopover($('#settings'), e.currentTarget); });
+
+function addDevice() {
+  const used = new Set(panes.map((p) => p.deviceId));
+  const next = ['pixel-9', 'ipad-air', 'galaxy-s24', 'iphone-se', 'laptop-hd', 'iphone-17-pro'].find((id) => !used.has(id)) || 'iphone-17-pro';
+  const p = createPane({ deviceId: next });
+  setActive(p);
+  requestAnimationFrame(() => p.el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }));
+  save();
+}
+
+function togglePresent() {
+  const on = document.body.classList.toggle('present');
+  closePopovers();
+  if (on) toast('Modo presentación · P o Esc para salir');
+  setPointerTracking();
+  setTimeout(() => panes.forEach(applyScale), 320);
+}
+
+async function applyPreset(ids) {
+  if (rec && rec.spec.kind !== 'all') stopRecording();
+  for (const p of panes) p.el.remove();
+  panes = [];
+  active = null;
+  await syncRules(ids[0]);
+  ids.forEach((id) => createPane({ deviceId: id }));
+  setActive(panes[0]);
+  save();
+}
+
+/* ---------- teclado físico ---------- */
+
+addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); urlInput.focus(); return; }
+  if ((mod && e.key.toLowerCase() === 'r') || e.key === 'F5') { e.preventDefault(); reloadAll(); return; }
+  if (e.key === 'Escape') {
+    if (rec && !rec.mr) { stopRecording(); return; }
+    if (!$('#menu').hidden || !$('#settings').hidden) closePopovers();
+    else if (document.body.classList.contains('present')) togglePresent();
+    return;
+  }
+  if (mod || e.altKey || e.target.closest('input, select, textarea')) return;
+  const p = active || panes[0];
+  switch (e.key.toLowerCase()) {
+    case 'r': rotate(p); break;
+    case 'f': setSetting('frame', !S.frame); break;
+    case 's': shoot(p, true, false); break;
+    case 'v': if (rec) stopRecording(); else recMenu($('#recbtn')); break;
+    case 'p': togglePresent(); break;
+    case 'n': addDevice(); break;
+    case '0': S.zoom = 'fit'; reflectSettings(); panes.forEach(applyScale); save(); break;
+  }
+});
+
+/* ---------- inicio ---------- */
+
+const relayout = debounce(() => { if (S.zoom === 'fit') panes.forEach(applyScale); }, 60);
+new ResizeObserver(relayout).observe(stage);
+
+(async function init() {
+  const saved = await load();
+  if (saved) S = { ...DEFAULTS, ...saved };
+  rebuildMyDevices();
+  const q = new URLSearchParams(location.search).get('url');
+  if (q) {
+    S.url = q;
+    history.replaceState(null, '', location.pathname);
+    save(); // si la extensión se recarga, la pestaña vuelve a la misma página
+  }
+  initSettings();
+  reflectSettings();
+  renderRecent();
+  urlInput.value = S.url;
+  const list = S.panes?.length ? S.panes : DEFAULTS.panes;
+  for (const cfg of list) createPane(cfg);
+  setActive(panes[0]);
+  if (ext) {
+    try {
+      await send({ type: 'ensure' });
+      await syncRules();
+    } catch (err) { toast('Error al preparar el simulador: ' + (err?.message || err)); }
+  }
+  ready = true;
+  if (S.url) for (const p of panes) go(p, S.url, true);
+  else urlInput.focus();
+})();
