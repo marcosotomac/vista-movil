@@ -1,0 +1,175 @@
+// Catálogo de dispositivos y geometría. Medidas en píxeles CSS (viewport real del dispositivo).
+
+export const DEVICES = [
+  { id: 'iphone-17-pro-max', name: 'iPhone 17 Pro Max / 16 Pro Max', group: 'iPhone', w: 440, h: 956, dpr: 3, os: 'ios', frame: 'island' },
+  { id: 'iphone-17-pro', name: 'iPhone 17 Pro / 16 Pro', group: 'iPhone', w: 402, h: 874, dpr: 3, os: 'ios', frame: 'island' },
+  { id: 'iphone-air', name: 'iPhone Air', group: 'iPhone', w: 420, h: 912, dpr: 3, os: 'ios', frame: 'island' },
+  { id: 'iphone-17', name: 'iPhone 17', group: 'iPhone', w: 402, h: 874, dpr: 3, os: 'ios', frame: 'island' },
+  { id: 'iphone-16-plus', name: 'iPhone 16 Plus / 15 Plus', group: 'iPhone', w: 430, h: 932, dpr: 3, os: 'ios', frame: 'island' },
+  { id: 'iphone-16', name: 'iPhone 16 / 15', group: 'iPhone', w: 393, h: 852, dpr: 3, os: 'ios', frame: 'island' },
+  { id: 'iphone-16e', name: 'iPhone 16e', group: 'iPhone', w: 390, h: 844, dpr: 3, os: 'ios', frame: 'notch' },
+  { id: 'iphone-14', name: 'iPhone 14 / 13 / 12', group: 'iPhone', w: 390, h: 844, dpr: 3, os: 'ios', frame: 'notch' },
+  { id: 'iphone-13-mini', name: 'iPhone 13 mini / 12 mini', group: 'iPhone', w: 375, h: 812, dpr: 3, os: 'ios', frame: 'notch' },
+  { id: 'iphone-11', name: 'iPhone 11 / XR', group: 'iPhone', w: 414, h: 896, dpr: 2, os: 'ios', frame: 'notch' },
+  { id: 'iphone-se', name: 'iPhone SE', group: 'iPhone', w: 375, h: 667, dpr: 2, os: 'ios', frame: 'home' },
+  { id: 'iphone-8-plus', name: 'iPhone 8 Plus', group: 'iPhone', w: 414, h: 736, dpr: 3, os: 'ios', frame: 'home' },
+
+  { id: 'pixel-9-pro-xl', name: 'Pixel 9 Pro XL', group: 'Android', w: 427, h: 952, dpr: 3, os: 'android', frame: 'punch', model: 'Pixel 9 Pro XL' },
+  { id: 'pixel-9', name: 'Pixel 9 / 8 / 7', group: 'Android', w: 412, h: 915, dpr: 2.625, os: 'android', frame: 'punch', model: 'Pixel 9' },
+  { id: 'galaxy-s25-ultra', name: 'Galaxy S25 Ultra', group: 'Android', w: 412, h: 891, dpr: 3.5, os: 'android', frame: 'punch', model: 'SM-S938B' },
+  { id: 'galaxy-s24-ultra', name: 'Galaxy S24 Ultra', group: 'Android', w: 384, h: 824, dpr: 3.75, os: 'android', frame: 'punch', model: 'SM-S928B' },
+  { id: 'galaxy-s24', name: 'Galaxy S25 / S24', group: 'Android', w: 360, h: 780, dpr: 3, os: 'android', frame: 'punch', model: 'SM-S931B' },
+  { id: 'galaxy-a55', name: 'Galaxy A55', group: 'Android', w: 384, h: 854, dpr: 2.8125, os: 'android', frame: 'punch', model: 'SM-A556B' },
+  { id: 'redmi-note-13', name: 'Redmi Note 13', group: 'Android', w: 393, h: 873, dpr: 2.75, os: 'android', frame: 'punch', model: '23129RAA4G' },
+  { id: 'moto-g', name: 'Moto G (2024)', group: 'Android', w: 412, h: 915, dpr: 2.625, os: 'android', frame: 'punch', model: 'moto g 2024' },
+  { id: 'galaxy-z-fold5', name: 'Galaxy Z Fold 5 (cerrado)', group: 'Android', w: 344, h: 882, dpr: 2.625, os: 'android', frame: 'punch', model: 'SM-F946B' },
+
+  { id: 'ipad-mini', name: 'iPad mini', group: 'Tablet', w: 744, h: 1133, dpr: 2, os: 'ios', frame: 'tablet' },
+  { id: 'ipad-air', name: 'iPad Air 11" / iPad 11"', group: 'Tablet', w: 820, h: 1180, dpr: 2, os: 'ios', frame: 'tablet' },
+  { id: 'ipad-pro-11', name: 'iPad Pro 11"', group: 'Tablet', w: 834, h: 1210, dpr: 2, os: 'ios', frame: 'tablet' },
+  { id: 'ipad-pro-13', name: 'iPad Pro 13"', group: 'Tablet', w: 1032, h: 1376, dpr: 2, os: 'ios', frame: 'tablet' },
+  { id: 'galaxy-tab-s9', name: 'Galaxy Tab S9', group: 'Tablet', w: 800, h: 1280, dpr: 2, os: 'android', frame: 'tablet', model: 'SM-X710' },
+  { id: 'surface-pro', name: 'Surface Pro', group: 'Tablet', w: 912, h: 1368, dpr: 2, os: 'windows', frame: 'tablet' },
+
+  { id: 'laptop-hd', name: 'Laptop HD', group: 'Escritorio', w: 1366, h: 768, dpr: 1, os: 'desktop', frame: 'desktop' },
+  { id: 'macbook-air-13', name: 'MacBook Air 13"', group: 'Escritorio', w: 1470, h: 956, dpr: 2, os: 'desktop', frame: 'desktop' },
+  { id: 'macbook-pro-14', name: 'MacBook Pro 14"', group: 'Escritorio', w: 1512, h: 982, dpr: 2, os: 'desktop', frame: 'desktop' },
+  { id: 'macbook-pro-16', name: 'MacBook Pro 16"', group: 'Escritorio', w: 1728, h: 1117, dpr: 2, os: 'desktop', frame: 'desktop' },
+  { id: 'monitor-fhd', name: 'Monitor Full HD', group: 'Escritorio', w: 1920, h: 1080, dpr: 1, os: 'desktop', frame: 'desktop' },
+  { id: 'monitor-qhd', name: 'Monitor QHD', group: 'Escritorio', w: 2560, h: 1440, dpr: 1, os: 'desktop', frame: 'desktop' },
+
+  { id: 'custom', name: 'Tamaño libre', group: 'Otro', w: 400, h: 800, dpr: 2, os: 'android', frame: 'generic', model: '' },
+];
+
+// ids antiguos que ya no existen
+export const ALIASES = { 'iphone-16-pro-max': 'iphone-17-pro-max', 'iphone-16-pro': 'iphone-17-pro' };
+
+export const PRESETS = [
+  { id: 'ios-android', name: 'iPhone + Android', devices: ['iphone-17-pro', 'pixel-9'] },
+  { id: 'phones', name: 'Todos los tamaños de teléfono', devices: ['iphone-se', 'iphone-16', 'iphone-17-pro-max', 'galaxy-s24'] },
+  { id: 'phone-tablet', name: 'Teléfono + tablet', devices: ['iphone-17-pro', 'ipad-air'] },
+  { id: 'responsive', name: 'Teléfono, tablet y escritorio', devices: ['iphone-16', 'ipad-mini', 'laptop-hd'] },
+  { id: 'apple', name: 'Familia Apple', devices: ['iphone-se', 'iphone-17-pro', 'ipad-mini'] },
+  { id: 'android', name: 'Familia Android', devices: ['galaxy-s24', 'pixel-9', 'galaxy-tab-s9'] },
+];
+
+export const GEO = {
+  none: null,
+  lima: { name: 'Lima', lat: -12.0464, lng: -77.0428 },
+  cdmx: { name: 'Ciudad de México', lat: 19.4326, lng: -99.1332 },
+  bogota: { name: 'Bogotá', lat: 4.711, lng: -74.0721 },
+  baires: { name: 'Buenos Aires', lat: -34.6037, lng: -58.3816 },
+  santiago: { name: 'Santiago', lat: -33.4489, lng: -70.6693 },
+  madrid: { name: 'Madrid', lat: 40.4168, lng: -3.7038 },
+  nyc: { name: 'Nueva York', lat: 40.7128, lng: -74.006 },
+  sf: { name: 'San Francisco', lat: 37.7749, lng: -122.4194 },
+  london: { name: 'Londres', lat: 51.5074, lng: -0.1278 },
+  tokyo: { name: 'Tokio', lat: 35.6762, lng: 139.6503 },
+};
+
+// bezel: [arriba, derecha, abajo, izquierda]
+export const FRAMES = {
+  island: { bezel: [13, 13, 13, 13], radius: 66, screenRadius: 54 },
+  notch: { bezel: [13, 13, 13, 13], radius: 60, screenRadius: 47 },
+  home: { bezel: [74, 17, 74, 17], radius: 56, screenRadius: 3 },
+  punch: { bezel: [11, 11, 11, 11], radius: 46, screenRadius: 36 },
+  tablet: { bezel: [22, 22, 22, 22], radius: 40, screenRadius: 19 },
+  desktop: { bezel: [14, 14, 14, 14], radius: 16, screenRadius: 5 },
+  generic: { bezel: [10, 10, 10, 10], radius: 26, screenRadius: 16 },
+};
+
+export const byId = new Map(DEVICES.map((d) => [d.id, d]));
+
+export function bezelFor(frame, land) {
+  const [t, r, b, l] = FRAMES[frame].bezel;
+  return land ? [l, t, r, b] : [t, r, b, l];
+}
+
+const STATUS = { island: 54, notch: 47, home: 20, punch: 32, tablet: 24 };
+const CUTOUT_SIDE = { island: 59, notch: 47 };
+
+export const isMobile = (d) => d.os === 'ios' || d.os === 'android';
+const hasBars = (d) => isMobile(d) && d.frame !== 'generic';
+
+// Calcula pantalla, barras del sistema y del navegador y el viewport resultante.
+// mode: 'full' (pantalla completa) | 'system' (app instalada / PWA) | 'browser' (dentro de Safari o Chrome)
+export function layout(d, land, mode, cw, ch) {
+  const pw = d.w === 0 || d.id === 'custom' ? cw : d.w;
+  const ph = d.h === 0 || d.id === 'custom' ? ch : d.h;
+  const sw = land ? ph : pw;
+  const sh = land ? pw : ph;
+  const L = { sw, sh, status: 0, home: 0, homeOverlay: 0, left: 0, right: 0, topBar: 0, bottomBar: 0, floatBar: false };
+  if (hasBars(d)) {
+    const ios = d.os === 'ios';
+    const tablet = d.frame === 'tablet';
+    const phoneLand = land && !tablet;
+    const homeH = ios ? (d.frame === 'home' ? 0 : tablet ? 20 : phoneLand ? 21 : 34) : 24;
+    if (mode === 'full') {
+      if (ios) L.homeOverlay = homeH;
+    } else {
+      if (!(ios && phoneLand)) L.status = phoneLand ? 24 : STATUS[d.frame];
+      if (ios && phoneLand) L.left = L.right = CUTOUT_SIDE[d.frame] || 0;
+      if (mode === 'browser' && ios && !tablet && !land) {
+        // Safari en iOS 26: la barra flota sobre la página y el contenido llega hasta abajo
+        L.floatBar = true;
+        L.homeOverlay = homeH;
+      } else {
+        L.home = homeH;
+      }
+      if (mode === 'browser') {
+        if (ios && !tablet && land) L.topBar = 44;
+        else if (ios && tablet) L.topBar = 50;
+        else if (!ios) L.topBar = 56;
+      }
+    }
+  }
+  L.top = L.status + L.topBar;
+  L.bottom = L.home + L.bottomBar;
+  L.vw = sw - L.left - L.right;
+  L.vh = sh - L.top - L.bottom;
+  return L;
+}
+
+export function chromeMajor() {
+  const b = navigator.userAgentData?.brands?.find((x) => /Chromium|Google Chrome/.test(x.brand));
+  return b?.version || navigator.userAgent.match(/Chrome\/(\d+)/)?.[1] || '140';
+}
+
+export function identity(d, major) {
+  const tablet = d.frame === 'tablet';
+  const brands = [
+    { brand: 'Chromium', version: String(major) },
+    { brand: 'Google Chrome', version: String(major) },
+    { brand: 'Not_A Brand', version: '24' },
+  ];
+  if (d.os === 'desktop') return { os: 'desktop', ua: null, mobile: false };
+  if (d.os === 'ios') {
+    // iPadOS pide la versión de escritorio por defecto (Safari se presenta como Mac).
+    return tablet
+      ? {
+          os: 'ios', mobile: true,
+          ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+          platform: 'MacIntel', vendor: 'Apple Computer, Inc.', uaData: null,
+        }
+      : {
+          os: 'ios', mobile: true,
+          ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1',
+          platform: 'iPhone', vendor: 'Apple Computer, Inc.', uaData: null,
+        };
+  }
+  if (d.os === 'windows') {
+    return {
+      os: 'windows', mobile: true,
+      ua: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
+      platform: 'Win32', vendor: 'Google Inc.',
+      uaData: { brands, mobile: false, platform: 'Windows', platformVersion: '15.0.0', model: '', fullVersion: `${major}.0.0.0` },
+    };
+  }
+  const mobile = !tablet;
+  return {
+    os: 'android', mobile: true,
+    ua: `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 ${mobile ? 'Mobile ' : ''}Safari/537.36`,
+    platform: 'Linux armv81', vendor: 'Google Inc.',
+    uaData: { brands, mobile, platform: 'Android', platformVersion: '15.0.0', model: d.model || '', fullVersion: `${major}.0.0.0` },
+  };
+}
