@@ -211,6 +211,11 @@ body.present #panes { align-items: center; }
 .custom input::-webkit-inner-spin-button, .coords input::-webkit-inner-spin-button { display: none; }
 .custom input:focus, .coords input:focus { box-shadow: 0 0 0 3px var(--ring); }
 .pane.only .close { display: none; }
+.pane .fold { display: none; }
+.pane.foldable .fold { display: grid; }
+.pane[data-posture="closed"] .fold svg { transform: scaleX(-1); }
+.pane .fold svg { transition: transform .35s cubic-bezier(.32, .72, 0, 1); }
+.menu button.on::after { content: "✓"; float: right; margin-left: 16px; }
 .pane.active .pane-bar .dev { color: var(--accent); }
 
 .sizer { position: relative; flex: none; }
@@ -228,6 +233,8 @@ body.present #panes { align-items: center; }
 .device[data-color="plata"] { --frame: #dedfe3; --edge: rgba(255, 255, 255, .8); }
 .device[data-color="azul"] { --frame: #3b4a5f; --edge: rgba(255, 255, 255, .16); }
 .device[data-color="desierto"] { --frame: #bfa58a; --edge: rgba(255, 255, 255, .32); }
+.device[data-color="cielo"] { --frame: #232c3d; --edge: rgba(255, 255, 255, .14); }
+.device[data-color="estelar"] { --frame: #e9e7e1; --edge: rgba(255, 255, 255, .85); }
 .device.f-desktop { --frame: #111113; --edge: rgba(255, 255, 255, .06); }
 .device.noframe { background: none; box-shadow: 0 0 0 .5px var(--line), 0 16px 40px -12px rgba(0, 0, 0, .25); border-radius: 0; }
 
@@ -259,7 +266,62 @@ body.present #panes { align-items: center; }
 .f-notch.land .cutout { width: 32px; height: 162px; border-radius: 0 20px 20px 0; top: 50%; left: 0; margin: -81px 0 0; }
 .f-punch .cutout { display: block; width: 12px; height: 12px; border-radius: 50%; top: 10px; left: 50%; margin-left: -6px; }
 .f-punch.land .cutout { top: 50%; left: 10px; margin: -6px 0 0; }
+.f-duo .cutout { display: block; width: 30px; height: 54px; border-radius: 15px; top: 9px; left: 50%; margin-left: -15px; }
+.f-duo.land .cutout { width: 54px; height: 30px; top: 50%; left: 9px; margin: -15px 0 0; }
 .noframe .cutout { display: none; }
+
+/* iPhone Duo abierto: pliegue en el centro de la pantalla y unión de las dos mitades en el marco */
+.crease { display: none; position: absolute; z-index: 6; pointer-events: none; transition: opacity .3s; }
+.f-duo-open .crease {
+  display: block; top: 0; bottom: 0; left: 50%; width: 40px; margin-left: -20px; opacity: .55;
+  background: linear-gradient(90deg, transparent, rgba(0, 0, 0, .035) 38%, rgba(255, 255, 255, .07) 49%, rgba(0, 0, 0, .06) 52%, rgba(0, 0, 0, .03) 62%, transparent);
+}
+.f-duo-open.land .crease {
+  top: 50%; bottom: auto; left: 0; right: 0; width: auto; height: 40px; margin: -20px 0 0;
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, .035) 38%, rgba(255, 255, 255, .07) 49%, rgba(0, 0, 0, .06) 52%, rgba(0, 0, 0, .03) 62%, transparent);
+}
+.f-duo-open.half .crease { opacity: 1; width: 64px; margin-left: -32px; }
+.f-duo-open.land.half .crease { width: auto; height: 64px; margin: -32px 0 0; }
+.f-duo-open:not(.noframe)::before, .f-duo-open:not(.noframe)::after {
+  content: ""; position: absolute; left: 50%; width: 1px; height: 11px; margin-left: -.5px; background: rgba(0, 0, 0, .45);
+}
+.f-duo-open:not(.noframe)::before { top: 0; }
+.f-duo-open:not(.noframe)::after { bottom: 0; }
+.f-duo-open.land:not(.noframe)::before, .f-duo-open.land:not(.noframe)::after { left: auto; top: 50%; width: 11px; height: 1px; margin: -.5px 0 0; }
+.f-duo-open.land:not(.noframe)::before { left: 0; }
+.f-duo-open.land:not(.noframe)::after { right: 0; bottom: auto; }
+
+/* pantalla apagada (al plegar): una capa negra que solo anima opacity */
+.screen::after { content: ""; position: absolute; inset: 0; z-index: 20; background: #000; opacity: 0; pointer-events: none; }
+.screen.lcd::after { opacity: 1; }
+.sizer.folding .device { opacity: 0; }
+
+/* animación de plegado: dos hojas en 3D sobre la bisagra */
+.fold-fx { position: fixed; z-index: 50; pointer-events: none; transform-origin: 0 0; perspective: var(--persp); will-change: transform; }
+.fold-fx .leaf { position: absolute; transform-style: preserve-3d; }
+.fold-fx.v .leaf { top: 0; bottom: 0; width: 50%; }
+.fold-fx.v .stay { left: 50%; border-radius: 0 var(--r) var(--r) 0; }
+.fold-fx.v .flap { left: 0; transform-origin: 100% 50%; will-change: transform; }
+.fold-fx.h .leaf { left: 0; right: 0; height: 50%; }
+.fold-fx.h .stay { top: 50%; border-radius: 0 0 var(--r) var(--r); }
+.fold-fx.h .flap { top: 0; transform-origin: 50% 100%; will-change: transform; }
+.fold-fx .stay, .fold-fx .face { background: var(--frame); box-shadow: inset 0 0 0 1.5px var(--edge), inset 0 0 0 4px rgba(0, 0, 0, .25); overflow: hidden; }
+.fold-fx .stay { box-shadow: inset 0 0 0 1.5px var(--edge), inset 0 0 0 4px rgba(0, 0, 0, .25), 0 28px 60px -14px rgba(0, 0, 0, .3); }
+.fold-fx .face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.fold-fx.v .front { border-radius: var(--r) 0 0 var(--r); }
+.fold-fx.h .front { border-radius: var(--r) var(--r) 0 0; }
+.fold-fx .back { border-radius: var(--r); }
+.fold-fx.v .back { transform: rotateY(180deg); }
+.fold-fx.h .back { transform: rotateX(180deg); }
+.fold-fx .glass { position: absolute; inset: var(--bz); background: #000; }
+.fold-fx.v .stay .glass { left: 0; border-radius: 0 var(--sr) var(--sr) 0; }
+.fold-fx.v .front .glass { right: 0; border-radius: var(--sr) 0 0 var(--sr); }
+.fold-fx.h .stay .glass { top: 0; border-radius: 0 0 var(--sr) var(--sr); }
+.fold-fx.h .front .glass { bottom: 0; border-radius: var(--sr) var(--sr) 0 0; }
+.fold-fx .back .glass { border-radius: var(--sr); }
+.fold-fx .pill { position: absolute; left: 50%; top: calc(var(--bz) + 9px * var(--s)); width: calc(30px * var(--s)); height: calc(54px * var(--s)); margin-left: calc(-15px * var(--s)); border-radius: 99px; background: #0b0b0c; }
+.fold-fx.h .pill { top: 50%; left: calc(var(--bz) + 9px * var(--s)); width: calc(54px * var(--s)); height: calc(30px * var(--s)); margin: calc(-15px * var(--s)) 0 0; }
+.fold-fx .shade { position: absolute; inset: 0; background: #000; opacity: 0; border-radius: inherit; }
 
 /* iPhone con botón de inicio */
 .f-home:not(.noframe)::before {
@@ -287,6 +349,10 @@ body.present #panes { align-items: center; }
 .sys-top .sig { width: 33px; height: 11px; }
 .sys-top .bat { width: 26px; height: 12px; }
 .f-island .sys-top { padding-top: 5px; }
+.f-duo .sys-top { padding: 4px 30px 0 40px; font-size: 15px; }
+.f-duo-open .sys-top { font-size: 13px; padding: 0 22px; }
+.f-duo-open .sys-top .sig { width: 28px; height: 9px; }
+.f-duo-open .sys-top .bat { width: 22px; height: 10px; }
 .f-notch .sys-top { padding: 0 26px 0 40px; }
 .f-home .sys-top, .f-tablet .sys-top { font-size: 12px; padding: 0 12px; }
 .f-home .sys-top .sig, .f-tablet .sys-top .sig { width: 28px; height: 9px; }

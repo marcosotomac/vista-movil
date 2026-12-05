@@ -40,12 +40,58 @@
     } else {
       try { delete N.userAgentData; } catch {}
     }
-    const Sc = Screen.prototype;
-    getter(Sc, 'width', c.sw);
-    getter(Sc, 'height', c.sh);
-    getter(Sc, 'availWidth', c.sw);
-    getter(Sc, 'availHeight', c.sh);
     getter(window, 'devicePixelRatio', c.dpr);
+  }
+
+  /* ---------- pantalla, orientación y postura (cambian al rotar o plegar, sin recargar) ---------- */
+  let env = c.env || { sw: c.sw, sh: c.sh, land: c.sw > c.sh, angle: 0, fold: false, posture: 'continuous', segs: null };
+  const live = (o, p, fn) => { try { Object.defineProperty(o, p, { get: fn, configurable: true, enumerable: true }); } catch {} };
+  const orientType = () => (env.land ? 'landscape-primary' : 'portrait-primary');
+  if (c.ua) {
+    const Sc = Screen.prototype;
+    live(Sc, 'width', () => env.sw);
+    live(Sc, 'height', () => env.sh);
+    live(Sc, 'availWidth', () => env.sw);
+    live(Sc, 'availHeight', () => env.sh);
+    if (window.ScreenOrientation) {
+      live(ScreenOrientation.prototype, 'type', orientType);
+      live(ScreenOrientation.prototype, 'angle', () => env.angle);
+    }
+    if (c.touchDevice) live(window, 'orientation', () => env.angle);
+  }
+  let posture = null;
+  if (env.fold) {
+    // Device Posture API: navigator.devicePosture.type = 'continuous' | 'folded'
+    posture = new EventTarget();
+    let onchange = null;
+    live(posture, 'type', () => env.posture);
+    Object.defineProperty(posture, 'onchange', {
+      get: () => onchange,
+      set: (fn) => { if (onchange) posture.removeEventListener('change', onchange); onchange = typeof fn === 'function' ? fn : null; if (onchange) posture.addEventListener('change', onchange); },
+    });
+    live(N, 'devicePosture', () => posture);
+    // Viewport Segments API: una región por cada lado del pliegue
+    const segments = () => (env.segs || [[0, 0, innerWidth, innerHeight]]).map(([x, y, w, h]) => new DOMRect(x, y, w, h));
+    if (window.viewport && typeof window.viewport === 'object') live(Object.getPrototypeOf(window.viewport), 'segments', segments);
+    else live(window, 'viewport', () => ({ segments: segments() }));
+    const segCount = (axis) => (env.segs ? (axis === 'h' ? (env.segs[0][1] === env.segs[1][1] ? 2 : 1) : (env.segs[0][0] === env.segs[1][0] ? 2 : 1)) : 1);
+    const prevMatch = window.matchMedia;
+    const YES = '(min-width:0px)';
+    const NO = '(max-width:0px)';
+    const foldQuery = (q) => String(q)
+      .replace(/\(\s*device-posture\s*:\s*(continuous|folded)\s*\)/gi, (_, t) => (t.toLowerCase() === env.posture ? YES : NO))
+      .replace(/\(\s*horizontal-viewport-segments\s*:\s*(\d+)\s*\)/gi, (_, n) => (+n === segCount('h') ? YES : NO))
+      .replace(/\(\s*vertical-viewport-segments\s*:\s*(\d+)\s*\)/gi, (_, n) => (+n === segCount('v') ? YES : NO));
+    window.matchMedia = function matchMedia(q) { return prevMatch.call(this, foldQuery(q)); };
+  }
+  function applyEnv(next) {
+    const prev = env;
+    env = next;
+    if (prev.land !== next.land || prev.angle !== next.angle) {
+      try { screen.orientation?.dispatchEvent(new Event('change')); } catch {}
+      if (c.touchDevice) dispatchEvent(new Event('orientationchange'));
+    }
+    if (posture && prev.posture !== next.posture) posture.dispatchEvent(new Event('change'));
   }
 
   if (c.lang) {
@@ -98,7 +144,8 @@
       .replace(/\(\s*(?:any-)?hover\s*:\s*hover\s*\)/gi, NO)
       .replace(/\(\s*(?:any-)?pointer\s*\)/gi, YES)
       .replace(/\(\s*(?:any-)?hover\s*\)/gi, NO);
-    window.matchMedia = function matchMedia(q) { return nativeMatchMedia.call(this, fixQuery(q)); };
+    const innerMatch = window.matchMedia;
+    window.matchMedia = function matchMedia(q) { return innerMatch.call(this, fixQuery(q)); };
   }
 
   /* ---------- estilos ---------- */
@@ -403,6 +450,7 @@
     if (m.t === 'key') pressKey(m.k);
     else if (m.t === 'kbh') revealFocused(m.h);
     else if (m.t === 'ptr') ptrOn = !!m.on;
+    else if (m.t === 'env' && m.env) applyEnv(m.env);
     else if (m.t === 'scroll' && c.syncScroll) {
       const r = root();
       const x = Math.round(m.x * Math.max(0, r.scrollWidth - innerWidth));

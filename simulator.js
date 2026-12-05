@@ -1,4 +1,4 @@
-import { DEVICES, ALIASES, PRESETS, GEO, FRAMES, byId, bezelFor, layout, chromeMajor, identity } from './devices.js';
+import { DEVICES, ALIASES, PRESETS, GEO, FRAMES, byId, bezelFor, layout, chromeMajor, identity, withPosture } from './devices.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => r.querySelectorAll(s);
@@ -11,7 +11,7 @@ const ALLOW = 'autoplay; clipboard-read; clipboard-write; fullscreen; geolocatio
 
 const DEFAULTS = {
   url: '',
-  panes: [{ deviceId: 'iphone-17-pro', land: false }],
+  panes: [{ deviceId: 'iphone-18-pro', land: false }],
   zoom: 'fit',
   mode: 'browser',
   frame: true,
@@ -66,7 +66,7 @@ function toast(text, ms = 2200) {
 }
 
 const save = debounce(() => {
-  const data = { ...S, panes: panes.map((p) => ({ deviceId: p.deviceId, land: p.land, cw: p.cw, ch: p.ch })) };
+  const data = { ...S, panes: panes.map((p) => ({ deviceId: p.deviceId, land: p.land, cw: p.cw, ch: p.ch, posture: p.posture })) };
   try {
     if (ext) chrome.storage.local.set({ state: data });
     else localStorage.setItem('vm-state', JSON.stringify(data));
@@ -113,7 +113,10 @@ function rebuildMyDevices() {
     dpr: m.os === 'ios' ? 3 : 2.625, os: m.os, frame: 'generic', model: '',
   }]));
 }
-const deviceOf = (p) => byId.get(ALIASES[p.deviceId] || p.deviceId) || myMap.get(p.deviceId) || byId.get('iphone-17-pro');
+const baseOf = (p) => byId.get(ALIASES[p.deviceId] || p.deviceId) || myMap.get(p.deviceId) || byId.get('iphone-18-pro');
+const deviceOf = (p) => withPosture(baseOf(p), p.posture);
+const POSTURES = { closed: 'Cerrado', open: 'Abierto', half: 'A medio abrir' };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const knownId = (id) => byId.has(ALIASES[id] || id) || myMap.has(id);
 
 function fillDeviceSelect(select, value) {
@@ -151,7 +154,32 @@ function frameConfig(p) {
     touchDevice, touch: S.touch && touchDevice,
     hideSb: S.hideScrollbars && touchDevice, syncScroll: S.syncScroll,
     lang: S.lang || null, geo: geoValue(), ptr: touchesVisible(),
+    env: envOf(p),
   };
+}
+
+// Pantalla, orientación y postura tal como las ve la página (cambian al rotar o plegar sin recargar)
+function envOf(p) {
+  const L = p.L;
+  const d = deviceOf(p);
+  const base = baseOf(p);
+  const env = { sw: L.sw, sh: L.sh, land: L.sw > L.sh, angle: p.land ? 90 : 0, fold: !!base.fold, posture: 'continuous', segs: null };
+  if (base.fold && p.posture === 'half') {
+    // El pliegue divide el viewport en dos segmentos (Viewport Segments API)
+    env.posture = 'folded';
+    if (!p.land) {
+      const x = Math.round(L.sw / 2 - L.left);
+      env.segs = [[0, 0, x, L.vh], [x, 0, L.vw - x, L.vh]];
+    } else {
+      const y = Math.round(L.sh / 2 - L.top);
+      env.segs = [[0, 0, L.vw, y], [0, y, L.vw, L.vh - y]];
+    }
+  }
+  env.tablet = d.frame === 'duo-open';
+  return env;
+}
+function postEnv(p) {
+  try { p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'env', env: envOf(p) }, '*'); } catch {}
 }
 
 /* hardware: [lado, posición, tamaño] para los cuatro botones */
@@ -161,17 +189,21 @@ const HW = {
   home: [['L', '13%', 26], ['L', '21%', 50], ['L', '30%', 50], ['R', '19%', 50]],
   punch: [null, ['R', '20%', 90], null, ['R', '38%', 52]],
   tablet: [null, ['R', '7%', 44], ['R', '12%', 44], ['T', '7%', 52]],
+  // iPhone Duo: volumen en el borde superior; botón lateral (Touch ID) y Control de Cámara a la derecha
+  duo: [['T', '62%', 40], ['T', '46%', 40], ['R', '20%', 64], ['R', '62%', 42]],
+  'duo-open': [['T', '31%', 40], ['T', '23%', 40], ['R', '20%', 64], ['R', '62%', 42]],
 };
 
 /* ---------- panel de cada dispositivo ---------- */
 
 function createPane(cfg, { animate = true } = {}) {
   const node = tpl.content.firstElementChild.cloneNode(true);
-  const id0 = knownId(cfg.deviceId) ? (ALIASES[cfg.deviceId] || cfg.deviceId) : 'iphone-17-pro';
+  const id0 = knownId(cfg.deviceId) ? (ALIASES[cfg.deviceId] || cfg.deviceId) : 'iphone-18-pro';
   const p = {
     uid: ++uid,
     deviceId: id0,
     land: !!cfg.land,
+    posture: POSTURES[cfg.posture] ? cfg.posture : 'open',
     cw: cfg.cw || 400,
     ch: cfg.ch || 800,
     el: node,
@@ -201,6 +233,9 @@ function createPane(cfg, { animate = true } = {}) {
 
   p.select.addEventListener('change', () => changeDevice(p, p.select.value));
   $('.rot', node).addEventListener('click', () => rotate(p));
+  const foldBtn = $('.fold', node);
+  foldBtn.addEventListener('click', () => setPosture(p, p.posture === 'closed' ? 'open' : 'closed'));
+  foldBtn.addEventListener('contextmenu', (e) => { e.preventDefault(); postureMenu(p, foldBtn); });
   $('.close', node).addEventListener('click', () => removePane(p));
   $('.shot', node).addEventListener('click', (e) => shotMenu(p, e.currentTarget));
   $('.precise', node).addEventListener('click', () => openPrecise(p));
@@ -236,10 +271,14 @@ function render(p) {
   const W = L.sw + bz[1] + bz[3];
   const H = L.sh + bz[0] + bz[2];
   p.L = L; p.W = W; p.H = H; p.radius = framed ? f.radius : 0; p.os = d.os;
+  const foldable = !!baseOf(p).fold;
+  p.el.classList.toggle('foldable', foldable);
+  p.el.dataset.posture = foldable ? p.posture : '';
+  if (foldable) $('.fold', p.el).title = (p.posture === 'closed' ? 'Abrir' : 'Cerrar') + ' (D) · clic derecho: postura';
 
   if (p.kbOpen) hideKb(p, true);
   p.el.classList.toggle('is-custom', d.id === 'custom');
-  p.device.className = `device f-${d.frame} os-${d.os}${p.land ? ' land' : ''}${framed ? '' : ' noframe'}`;
+  p.device.className = `device f-${d.frame} os-${d.os}${p.land ? ' land' : ''}${framed ? '' : ' noframe'}${foldable && p.posture === 'half' ? ' half' : ''}`;
   p.device.dataset.color = S.color;
   p.device.style.cssText = `width:${W}px;height:${H}px;padding:${bz[0]}px ${bz[1]}px ${bz[2]}px ${bz[3]}px;border-radius:${p.radius}px`;
   p.scaler.style.width = W + 'px';
@@ -262,13 +301,19 @@ function render(p) {
   floatBar.style.display = L.floatBar ? 'flex' : 'none';
   homeOv.style.display = L.homeOverlay ? 'block' : 'none';
   progress.style.top = L.top + 'px';
-  if (p.iframe) p.iframe.style.cssText = iframeCss(L);
+  if (p.iframe) {
+    p.iframe.style.cssText = iframeCss(L);
+    p.iframe.name = '__vm__' + JSON.stringify(frameConfig(p)); // la próxima página carga ya con la postura actual
+    postEnv(p);
+  }
   paintStatus(p);
 
   $('.size', p.el).textContent = `${L.vw} × ${L.vh}`;
   $('.cw', p.el).value = p.cw;
   $('.ch', p.el).value = p.ch;
-  applyScale(p);
+  // con escala compartida, un cambio de tamaño reajusta a todos
+  if (S.zoom === 'fit' && panes.length > 1) panes.forEach((q) => q.W && applyScale(q));
+  else applyScale(p);
 }
 
 function show(node, size, cssText) {
@@ -316,6 +361,14 @@ function fitScale(p) {
   const bar = document.body.classList.contains('present') ? 0 : 44;
   const availH = stage.clientHeight - 22 - 44 - bar;
   const availW = stage.clientWidth - 64;
+  // Varios dispositivos: una sola escala para todos, en una fila y con su tamaño relativo real.
+  // Si quedarían demasiado chicos, cada uno se ajusta por su cuenta y bajan de línea.
+  const row = panes.filter((q) => q.W);
+  if (row.length > 1 && row.includes(p)) {
+    const gaps = 56 * (row.length - 1);
+    const shared = Math.min(1, (availW - gaps) / row.reduce((t, q) => t + q.W, 0), ...row.map((q) => availH / q.H));
+    if (shared >= 0.42) return shared;
+  }
   return Math.min(1, availH / p.H, availW / p.W);
 }
 
@@ -386,6 +439,7 @@ async function changeDevice(p, id) {
     p.cw = p.L.sw; p.ch = p.L.sh; p.land = false;
   }
   p.deviceId = id;
+  if (baseOf(p).fold && !prev.fold) p.posture = 'open';
   render(p);
   if (p === panes[0]) await syncRules();
   mountFrame(p);
@@ -405,11 +459,141 @@ function rotate(p) {
   save();
 }
 
+/* ---------- plegables ---------- */
+
+function postureMenu(p, anchor) {
+  showMenu(anchor, [{ label: 'Postura' }, ...Object.entries(POSTURES).map(([k, text]) => {
+    const b = el('button', { textContent: text, className: p.posture === k ? 'on' : '' });
+    b.addEventListener('click', () => { closePopovers(); setPosture(p, k); });
+    return { node: b };
+  })]);
+}
+
+// Foto instantánea de la pantalla para que el contenido viaje en las hojas 3D mientras se pliega.
+// captureVisibleTab admite ~2 llamadas por segundo: si falla, la animación sigue con la pantalla apagada.
+async function snapScreen(p) {
+  if (!ext) return null;
+  try {
+    // sin decodificar ni recortar: la foto completa de la pestaña se encuadra con background-position
+    return await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'jpeg', quality: 90 });
+  } catch { return null; }
+}
+
+// Pliega o despliega con una animación 3D: una hoja gira sobre la bisagra llevando el contenido,
+// la pantalla que queda debajo se apaga y la que aparece se enciende. Solo transform y opacity.
+async function setPosture(p, posture) {
+  if (!baseOf(p).fold || p.posture === posture || p.folding) return;
+  const flips = (p.posture === 'closed') !== (posture === 'closed');
+  if (rec && rec.spec.kind === 'screen' && rec.spec.pane === p && flips) stopRecording();
+  if (!flips || reduceMotion.matches || !S.frame || !p.el.isConnected) {
+    p.posture = posture;
+    render(p);
+    save();
+    return;
+  }
+  p.folding = true;
+  const closing = posture === 'closed';
+  if (p.kbOpen) hideKb(p, true);
+  const shot = await snapScreen(p);
+  if (!shot) {
+    p.screen.classList.add('lcd');
+    await p.screen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: 'ease-in', pseudoElement: '::after' }).finished.catch(() => {});
+  }
+
+  const rA = p.device.getBoundingClientRect();
+  const sA = p.screen.getBoundingClientRect();
+  const cs = getComputedStyle(p.device);
+  const vars = { frame: cs.getPropertyValue('--frame'), edge: cs.getPropertyValue('--edge') };
+  const vertical = !p.land; // bisagra vertical en la orientación de fábrica
+  p.screen.classList.add('lcd');
+  p.sizer.classList.add('folding');
+  p.posture = posture;
+  render(p);
+  save();
+  const rB = p.device.getBoundingClientRect();
+  const open = closing ? rA : rB; // el dispositivo abierto define la geometría de las hojas
+  const shut = closing ? rB : rA;
+
+  const fx = buildFold(open, p.scale, vars, vertical, shot, closing, sA);
+  document.body.append(fx.root);
+  // la hoja fija termina exactamente donde queda el dispositivo cerrado
+  const half = vertical
+    ? { x: open.left + open.width / 2, y: open.top, w: open.width / 2, h: open.height }
+    : { x: open.left, y: open.top + open.height / 2, w: open.width, h: open.height / 2 };
+  const sx = shut.width / half.w, sy = shut.height / half.h;
+  const tx = shut.left - open.left - (half.x - open.left) * sx;
+  const ty = shut.top - open.top - (half.y - open.top) * sy;
+  const folded = `translate(${tx}px, ${ty}px) scale(${sx}, ${sy})`;
+  const turned = vertical ? 'rotateY(180deg)' : 'rotateX(-180deg)';
+  // bisagra física: arranca suave, acelera y se asienta sin rebote
+  const ease = 'cubic-bezier(.45, .05, .2, 1)';
+  const T = 640;
+  const o = { duration: T, easing: ease, fill: 'both' };
+  const kf = (a, b) => (closing ? [a, b] : [b, a]);
+  const anims = [
+    fx.root.animate(kf({ transform: 'none' }, { transform: folded }), o),
+    fx.flap.animate(kf({ transform: 'none' }, { transform: turned }), o),
+    // la cara interior se oscurece al cerrarse; la exterior aclara al quedar de frente
+    fx.shadeFront.animate(kf({ opacity: 0 }, { opacity: 0.7 }), o),
+    fx.shadeBack.animate(kf({ opacity: 0.55 }, { opacity: 0 }), o),
+    fx.shadeStay.animate(kf({ opacity: 0 }, { opacity: 0.45 }), o),
+  ];
+  await Promise.all(anims.map((a) => a.finished.catch(() => {})));
+
+  p.sizer.classList.remove('folding');
+  await nextFrame();
+  fx.root.remove();
+  p.folding = false;
+  // la pantalla nueva se enciende
+  p.screen.classList.remove('lcd');
+  p.screen.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 360, easing: 'cubic-bezier(.2, .7, .2, 1)', pseudoElement: '::after' });
+}
+
+function buildFold(r, scale, vars, vertical, shot, closing, sr) {
+  const div = (cls, style = '') => { const n = document.createElement('div'); n.className = cls; n.style.cssText = style; return n; };
+  const fo = FRAMES['duo-open'];
+  const R = fo.radius * scale, bz = fo.bezel[0] * scale, scr = fo.screenRadius * scale;
+  const root = div('fold-fx ' + (vertical ? 'v' : 'h'), `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;--frame:${vars.frame};--edge:${vars.edge};--r:${R}px;--bz:${bz}px;--sr:${scr}px;--s:${scale};--persp:${Math.round(2600 * scale)}px`);
+  const glass = (part) => {
+    const g = div('glass');
+    if (!shot) return g;
+    // abierto: cada hoja muestra su mitad de la pantalla interior; cerrado: la exterior completa
+    // la foto es de toda la pestaña: se desplaza para que la pantalla caiga justo en el cristal
+    const at = (x, y) => `background:#000 url("${shot}") ${x}px ${y}px / ${innerWidth}px ${innerHeight}px no-repeat`;
+    if (part === 'cover' && !closing) {
+      // esta cara está escalada hasta el tamaño del dispositivo cerrado: la foto compensa esa escala
+      const gw = (vertical ? r.width / 2 : r.width) - 2 * bz, gh = (vertical ? r.height : r.height / 2) - 2 * bz;
+      const kx = gw / sr.width, ky = gh / sr.height;
+      g.style.cssText = `background:#000 url("${shot}") ${-sr.left * kx}px ${-sr.top * ky}px / ${innerWidth * kx}px ${innerHeight * ky}px no-repeat`;
+    }
+    if (part !== 'cover' && closing) {
+      const dx = part === 'stay' && vertical ? sr.width / 2 : 0;
+      const dy = part === 'stay' && !vertical ? sr.height / 2 : 0;
+      g.style.cssText = at(-(sr.left + dx), -(sr.top + dy));
+    }
+    return g;
+  };
+  const stay = div('leaf stay');
+  const flap = div('leaf flap');
+  const front = div('face front');
+  const back = div('face back');
+  const shadeFront = div('shade');
+  const shadeBack = div('shade');
+  const shadeStay = div('shade');
+  front.append(glass('front'), shadeFront);
+  back.append(glass('cover'), ...(shot && !closing ? [] : [div('pill')]), shadeBack); // la foto ya trae la isla
+  stay.append(glass('stay'), shadeStay);
+  flap.append(front, back);
+  root.append(stay, flap);
+  return { root, flap, shadeFront, shadeBack, shadeStay };
+}
+
 function removePane(p) {
   if (panes.length === 1) return;
   if (rec && rec.spec.pane === p) stopRecording();
   const first = panes[0] === p;
   panes = panes.filter((x) => x !== p);
+  if (S.zoom === 'fit') panes.forEach(applyScale);
   p.el.classList.add('leaving');
   p.el.addEventListener('animationend', () => p.el.remove(), { once: true });
   if (active === p) setActive(panes[0]);
@@ -976,7 +1160,7 @@ async function openPrecise(p) {
       ua: id.ua, platform: id.platform, uaData: id.uaData,
       mobile: d.os === 'ios' || d.os === 'android', touchDevice: cfg.touchDevice,
       touch: S.touch, net: S.net, cpu: +S.cpu, scheme: S.scheme,
-      lang: S.lang || null, geo: cfg.geo,
+      lang: S.lang || null, geo: cfg.geo, env: cfg.env,
       availW: screen.availWidth, availH: screen.availHeight,
     },
   });
@@ -1188,7 +1372,7 @@ $('#settingsbtn').addEventListener('click', (e) => { renderMyDevices(); openPopo
 
 function addDevice() {
   const used = new Set(panes.map((p) => p.deviceId));
-  const next = ['pixel-9', 'ipad-air', 'galaxy-s24', 'iphone-se', 'laptop-hd', 'iphone-17-pro'].find((id) => !used.has(id)) || 'iphone-17-pro';
+  const next = ['pixel-9', 'ipad-air', 'galaxy-s24', 'iphone-se', 'laptop-hd', 'iphone-18-pro'].find((id) => !used.has(id)) || 'iphone-18-pro';
   const p = createPane({ deviceId: next });
   setActive(p);
   requestAnimationFrame(() => p.el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }));
@@ -1208,8 +1392,9 @@ async function applyPreset(ids) {
   for (const p of panes) p.el.remove();
   panes = [];
   active = null;
-  await syncRules(ids[0]);
-  ids.forEach((id) => createPane({ deviceId: id }));
+  const cfgs = ids.map((x) => (typeof x === 'string' ? { deviceId: x } : { deviceId: x.id, posture: x.posture }));
+  await syncRules(cfgs[0].deviceId);
+  cfgs.forEach((cfg) => createPane(cfg));
   setActive(panes[0]);
   save();
 }
@@ -1230,6 +1415,7 @@ addEventListener('keydown', (e) => {
   const p = active || panes[0];
   switch (e.key.toLowerCase()) {
     case 'r': rotate(p); break;
+    case 'd': if (baseOf(p).fold) setPosture(p, p.posture === 'closed' ? 'open' : 'closed'); break;
     case 'f': setSetting('frame', !S.frame); break;
     case 's': shoot(p, true, false); break;
     case 'v': if (rec) stopRecording(); else recMenu($('#recbtn')); break;
