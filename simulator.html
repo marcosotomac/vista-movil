@@ -223,10 +223,43 @@
 <div class="popover menu" id="menu" hidden></div>
 <div id="toast" role="status"></div>
 <div id="countdown" hidden><span></span></div>
+<div class="popover" id="recsetup" hidden>
+  <div class="sec">
+    <div class="sec-title">Grabar</div>
+    <div class="seg" data-rk="kind"><button data-v="device">Dispositivo</button><button data-v="screen">Solo pantalla</button><button data-v="all">Todos</button></div>
+  </div>
+  <div class="sec">
+    <div class="sec-title">Formato</div>
+    <div class="seg" data-rk="format"><button data-v="original">Original</button><button data-v="9:16">9:16</button><button data-v="1:1">1:1</button><button data-v="16:9">16:9</button></div>
+    <p class="hint" id="recres"></p>
+  </div>
+  <div class="sec">
+    <div class="row"><span>Zoom automático</span><div class="seg small" data-rk="zoom"><button data-v="1">No</button><button data-v="1.5">Suave</button><button data-v="2">Intenso</button></div></div>
+    <label class="row"><span>Micrófono</span><input type="checkbox" class="switch" data-rk="mic"></label>
+    <label class="row"><span>Cámara</span><input type="checkbox" class="switch" data-rk="cam"></label>
+  </div>
+  <div class="sec"><button class="rec-go" id="recgo"><i></i>Grabar</button></div>
+</div>
+
+<div id="recframe" hidden><span></span></div>
+<div id="cambubble" hidden title="Arrastra para mover · rueda para cambiar el tamaño"><video muted playsinline autoplay></video></div>
+
 <div id="recdone" hidden>
-  <video muted loop playsinline></video>
-  <div class="rd-info"><b>Video guardado</b><span class="rd-name"></span></div>
-  <button class="rd-open">Ver</button>
+  <div class="rd-preview"><video playsinline preload="auto"></video></div>
+  <div class="rd-trim">
+    <canvas class="rd-strip"></canvas>
+    <i class="rd-dim l"></i><i class="rd-dim r"></i>
+    <div class="rd-range"><i class="rd-h l"></i><i class="rd-h r"></i></div>
+    <i class="rd-head"></i>
+  </div>
+  <div class="rd-bar">
+    <button class="rd-play" title="Reproducir (espacio)"><svg><use href="#i-pause"/></svg></button>
+    <span class="rd-time"></span>
+    <span class="rd-sp"></span>
+    <button class="rd-btn" data-a="discard">Descartar</button>
+    <button class="rd-btn" data-a="gif">GIF</button>
+    <button class="rd-btn primary" data-a="save">Guardar video</button>
+  </div>
 </div>
 
 <template id="tpl-pane">

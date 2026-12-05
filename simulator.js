@@ -1,4 +1,5 @@
 import { DEVICES, ALIASES, PRESETS, GEO, FRAMES, byId, bezelFor, layout, chromeMajor, identity, withPosture } from './devices.js';
+import { parseFmp4, writeMp4, durationOf, videoTrackOf, decoderConfig, videoSamples } from './mp4.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => r.querySelectorAll(s);
@@ -935,6 +936,7 @@ function setPointerTracking() {
 }
 
 function moveDot(p, x, y, down) {
+  if (rec) feedFocus(p, x, y, down);
   p.tdot.style.transform = `translate3d(${x}px,${y}px,0)`;
   p.tdot.classList.add('show');
   p.tdot.classList.toggle('down', down);
@@ -948,15 +950,49 @@ function screenPointer(p, e) {
   moveDot(p, (e.clientX - r.left) / p.scale, (e.clientY - r.top) / p.scale, (e.buttons & 1) === 1);
 }
 
+/* Opciones de grabación: qué se graba, formato del lienzo, zoom automático, micrófono y cámara */
+const FORMATS = { original: null, '9:16': [1080, 1920], '1:1': [1440, 1440], '16:9': [1920, 1080] };
+const REC_DEFAULTS = { kind: 'device', format: 'original', zoom: '1.5', mic: false, cam: false };
+const recOpts = () => ({ ...REC_DEFAULTS, ...(S.rec || {}) });
+const canCompose = 'MediaStreamTrackProcessor' in window && 'MediaStreamTrackGenerator' in window;
+
 function recMenu(anchor) {
   if (rec) return stopRecording();
-  const p = active || panes[0];
-  showMenu(anchor, [
-    { label: 'Grabar video' },
-    { text: `Grabar ${deviceOf(p).name}`, run: () => startRecording({ kind: 'device', pane: p }) },
-    { text: 'Grabar solo la pantalla', run: () => startRecording({ kind: 'screen', pane: p }) },
-    ...(panes.length > 1 ? [{ text: 'Grabar todos los dispositivos', run: () => startRecording({ kind: 'all' }) }] : []),
-  ]);
+  if (ed.open && !ed.saved) { toast('Guarda o descarta el video anterior'); return; }
+  reflectRecSetup();
+  openPopover($('#recsetup'), anchor);
+}
+
+function reflectRecSetup() {
+  const o = recOpts();
+  if (o.kind === 'all' && panes.length < 2) o.kind = 'device';
+  for (const seg of $$('#recsetup .seg')) {
+    for (const b of seg.children) b.classList.toggle('on', b.dataset.v === String(o[seg.dataset.rk]));
+  }
+  $('#recsetup [data-v="all"]').disabled = panes.length < 2;
+  $('#recsetup [data-rk="mic"]').checked = o.mic;
+  $('#recsetup [data-rk="cam"]').checked = o.cam;
+  const f = FORMATS[o.format];
+  $('#recres').textContent = f ? `${f[0]} × ${f[1]} · 60 fps · centrado sobre tu fondo` : 'Tamaño real de la captura · 60 fps';
+}
+
+function initRecSetup() {
+  const pop = $('#recsetup');
+  pop.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg button');
+    if (!b || b.disabled) return;
+    S.rec = { ...recOpts(), [b.parentElement.dataset.rk]: b.dataset.v };
+    save();
+    reflectRecSetup();
+  });
+  for (const k of ['mic', 'cam']) {
+    $(`[data-rk="${k}"]`, pop).addEventListener('change', (e) => { S.rec = { ...recOpts(), [k]: e.target.checked }; save(); });
+  }
+  $('#recgo').addEventListener('click', () => {
+    const o = recOpts();
+    startRecording({ kind: o.kind === 'all' && panes.length < 2 ? 'device' : o.kind, pane: active || panes[0], opts: o });
+  });
+  initBubble();
 }
 
 function recTarget(spec) {
@@ -965,6 +1001,7 @@ function recTarget(spec) {
 
 async function startRecording(spec) {
   if (rec) return;
+  const o = spec.opts || recOpts();
   closePopovers();
   // Solo pantalla: el marco se oculta antes de iniciar la captura (como una grabación de iOS).
   // Si el layout cambia con la captura ya activa, Chromium dimensiona mal los iframes de otro origen.
@@ -975,7 +1012,7 @@ async function startRecording(spec) {
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 60, max: 60 }, displaySurface: 'browser' },
+      video: { frameRate: { ideal: 60, max: 60 }, displaySurface: 'browser' }, // sin pedir más resolución: Chromium reescalaría la pestaña y deformaría los iframes
       audio: { suppressLocalAudioPlayback: false },
       preferCurrentTab: true,
       selfBrowserSurface: 'include',
@@ -988,11 +1025,31 @@ async function startRecording(spec) {
     toast(err?.name === 'NotAllowedError' ? 'Grabación cancelada' : 'No se pudo grabar: ' + (err?.message || err));
     return;
   }
+  // micrófono y cámara después de la captura: getDisplayMedia necesita el gesto del clic intacto
+  let media = null;
+  if (o.mic || (o.cam && canCompose)) {
+    try {
+      media = await navigator.mediaDevices.getUserMedia({
+        audio: o.mic ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
+        video: o.cam && canCompose ? { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: 'user' } : false,
+      });
+    } catch {
+      toast(o.mic && o.cam ? 'Sin acceso al micrófono o la cámara: se graba sin ellos' : o.cam ? 'Sin acceso a la cámara: se graba sin ella' : 'Sin acceso al micrófono: se graba sin narración');
+    }
+  }
   const target = recTarget(spec);
   const [track] = stream.getVideoTracks();
   track.contentHint = 'motion';
-  rec = { spec, target, stream, track, prevFrozen, mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null };
-  target.style.setProperty('--rec-bg', S.bg || getComputedStyle(document.body).backgroundColor);
+  const fmt = canCompose ? FORMATS[o.format] : null;
+  rec = {
+    spec, opts: o, target, stream, track, media, prevFrozen, fmt, size: null, box: null,
+    margin: fmt ? (spec.kind === 'all' ? 0.94 : 0.9) : 1,
+    worker: null, gen: null, audioCtx: null,
+    bubble: { ...(S.recBubble || { x: 0, y: 0, d: 0.24 }), on: !!media?.getVideoTracks().length },
+    mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null,
+  };
+  const recBg = S.bg || getComputedStyle(document.body).backgroundColor;
+  target.style.setProperty('--rec-bg', recBg);
   target.classList.add('rec-target');
   if (bare) target.classList.add('rec-tight');
   if (spec.kind === 'all') document.body.classList.add('rec-all');
@@ -1000,7 +1057,7 @@ async function startRecording(spec) {
 
   // Element Capture graba solo el dispositivo: menús o avisos encima no salen en el video
   // el recorte se fija sobre el layout ya asentado
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await nextFrame();
   let captured = false;
   try {
     if (window.RestrictionTarget && track.restrictTo) { await track.restrictTo(await RestrictionTarget.fromElement(target)); captured = true; }
@@ -1008,28 +1065,172 @@ async function startRecording(spec) {
   if (!captured) {
     try { if (window.CropTarget && track.cropTo) await track.cropTo(await CropTarget.fromElement(target)); } catch {}
   }
+
+  // Compositor en un worker: lienzo, zoom automático y burbuja de cámara salen en el video
+  let videoTrack = track;
+  if (canCompose) {
+    const camTrack = media?.getVideoTracks()[0];
+    const proc = new MediaStreamTrackProcessor({ track });
+    const gen = new MediaStreamTrackGenerator({ kind: 'video' });
+    const camReadable = camTrack ? new MediaStreamTrackProcessor({ track: camTrack }).readable : null;
+    const worker = new Worker('rec-worker.js');
+    rec.worker = worker;
+    rec.gen = gen;
+    placeRecUi(true);
+    worker.onmessage = (e) => { if (e.data.type === 'size' && rec) { rec.size = [e.data.W, e.data.H]; placeRecUi(); } };
+    worker.postMessage({
+      type: 'init', src: proc.readable, out: gen.writable, cam: camReadable,
+      W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, margin: rec.margin,
+      round: fmt && spec.kind === 'screen' ? 0.085 : 0, bubble: rec.bubble,
+    }, [proc.readable, gen.writable, ...(camReadable ? [camReadable] : [])]);
+    if (camTrack) $('video', $('#cambubble')).srcObject = new MediaStream([camTrack]);
+    videoTrack = gen;
+  }
   setPointerTracking();
   updateRecUi();
 
   const go = await countdown(target);
   if (!rec || !go) { cleanupRecording(); toast('Grabación cancelada'); return; }
 
-  // avc3 admite cambios de resolución durante la grabación (avc1 no)
-  const types = ['video/mp4;codecs=avc3.640033,mp4a.40.2', 'video/mp4;codecs=avc3.640033', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp9', 'video/webm'];
+  // con lienzo de tamaño fijo, avc1 (el más compatible); sin compositor, avc3 tolera cambios de tamaño
+  const types = canCompose
+    ? ['video/mp4;codecs=avc1.640033,mp4a.40.2', 'video/mp4;codecs=avc1.640033', 'video/webm;codecs=vp9,opus', 'video/webm']
+    : ['video/mp4;codecs=avc3.640033,mp4a.40.2', 'video/mp4;codecs=avc3.640033', 'video/webm;codecs=vp9,opus', 'video/webm'];
   const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
   const r = target.getBoundingClientRect();
-  const px = r.width * r.height * devicePixelRatio * devicePixelRatio;
-  const videoBitsPerSecond = Math.round(Math.min(25e6, Math.max(6e6, px * 60 * 0.1)));
-  const mr = new MediaRecorder(stream, { mimeType, videoBitsPerSecond, audioBitsPerSecond: 160000 });
+  const px = fmt ? fmt[0] * fmt[1] : r.width * r.height * devicePixelRatio * devicePixelRatio;
+  const videoBitsPerSecond = Math.round(Math.min(25e6, Math.max(8e6, px * 60 * 0.12)));
+  const audio = mixAudio(stream.getAudioTracks()[0], media?.getAudioTracks()[0]);
+  const mr = new MediaRecorder(new MediaStream([videoTrack, ...audio]), { mimeType, videoBitsPerSecond, audioBitsPerSecond: 192000 });
   const chunks = [];
   mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   mr.onstop = () => finishRecording(chunks, mr.mimeType || mimeType || 'video/webm');
-  mr.start(1000);
+  mr.start(500); // un fotograma clave por fragmento: recortes rápidos y precisos
   rec.mr = mr;
   rec.t0 = performance.now();
   rec.timer = setInterval(updateRecUi, 250);
   updateRecUi();
 }
+
+// Audio de la página + micrófono en una sola pista
+function mixAudio(tab, mic) {
+  if (!mic) return tab ? [tab] : [];
+  if (!tab) return [mic];
+  const ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
+  const dest = ctx.createMediaStreamDestination();
+  ctx.createMediaStreamSource(new MediaStream([tab])).connect(dest);
+  ctx.createMediaStreamSource(new MediaStream([mic])).connect(dest);
+  rec.audioCtx = ctx;
+  return dest.stream.getAudioTracks();
+}
+
+// Toques → cámara virtual del compositor (coordenadas normalizadas de la captura)
+function feedFocus(p, x, y, down) {
+  const was = !!p.ptrDown;
+  p.ptrDown = down;
+  if (!rec?.worker) return;
+  const phase = down && !was ? 'down' : down ? 'move' : was ? 'up' : null;
+  if (!phase) return;
+  const r = p.screen.getBoundingClientRect();
+  const t = rec.target.getBoundingClientRect();
+  rec.worker.postMessage({ type: 'focus', phase, x: (r.left + x * p.scale - t.left) / t.width, y: (r.top + y * p.scale - t.top) / t.height });
+}
+
+/* Guía del lienzo y burbuja de cámara: lo que se ve aquí es exactamente lo que sale en el video */
+function recCanvasBox() {
+  const t = rec.target.getBoundingClientRect();
+  if (!rec.fmt) {
+    const [W, H] = rec.size || [Math.round(t.width * devicePixelRatio) & ~1, Math.round(t.height * devicePixelRatio) & ~1];
+    return { left: t.left, top: t.top, width: t.width, height: t.height, W, H };
+  }
+  const [W, H] = rec.fmt;
+  const k = Math.min((W * rec.margin) / t.width, (H * rec.margin) / t.height); // px del lienzo por px de pantalla
+  return { left: t.left - (W - t.width * k) / 2 / k, top: t.top - (H - t.height * k) / 2 / k, width: W / k, height: H / k, W, H };
+}
+
+function placeRecUi(first = false) {
+  if (!rec?.worker) return;
+  const b = recCanvasBox();
+  rec.box = b;
+  const g = $('#recframe');
+  // la guía no tapa la barra de herramientas: se recorta al escenario y la etiqueta sigue la parte visible
+  const st = stage.getBoundingClientRect();
+  const it = Math.max(0, st.top - b.top), il = Math.max(0, st.left - b.left);
+  const ib = Math.max(0, b.top + b.height - st.bottom), ir = Math.max(0, b.left + b.width - st.right);
+  g.style.cssText = `left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px;clip-path:inset(${it}px ${ir}px ${ib}px ${il}px round 6px)`;
+  const label = $('span', g);
+  label.textContent = `${rec.fmt ? rec.opts.format : 'Original'} · ${b.W} × ${b.H}`;
+  label.style.transform = `translate(${il}px, ${it}px)`;
+  g.hidden = false;
+  if (first && rec.bubble.on && !S.recBubble) {
+    // por defecto abajo a la derecha, dentro de la parte visible del lienzo
+    const st = stage.getBoundingClientRect();
+    const vr = Math.min(b.left + b.width, st.right), vb = Math.min(b.top + b.height, st.bottom);
+    const D = rec.bubble.d * Math.min(b.width, b.height);
+    const m = 0.045 * Math.min(b.width, b.height);
+    rec.bubble.x = (vr - m - D / 2 - b.left) / b.width;
+    rec.bubble.y = (vb - m - D / 2 - b.top) / b.height;
+  }
+  placeBubble();
+}
+
+function clampBubble() {
+  const b = rec.box, bb = rec.bubble;
+  const D = bb.d * Math.min(b.width, b.height);
+  const hx = D / 2 / b.width, hy = D / 2 / b.height;
+  bb.x = Math.min(1 - hx, Math.max(hx, bb.x));
+  bb.y = Math.min(1 - hy, Math.max(hy, bb.y));
+}
+
+function placeBubble() {
+  const el = $('#cambubble');
+  if (!rec?.bubble.on || !rec.box) { el.hidden = true; return; }
+  clampBubble();
+  const b = rec.box, bb = rec.bubble;
+  const D = bb.d * Math.min(b.width, b.height);
+  el.style.width = el.style.height = D + 'px';
+  el.style.transform = `translate3d(${b.left + bb.x * b.width - D / 2}px, ${b.top + bb.y * b.height - D / 2}px, 0)`;
+  el.hidden = false;
+}
+
+function syncBubble() {
+  if (!rec?.worker) return;
+  const { x, y, d, on } = rec.bubble;
+  rec.worker.postMessage({ type: 'bubble', bubble: { x, y, d, on } });
+  S.recBubble = { x, y, d };
+  save();
+}
+
+function initBubble() {
+  const el = $('#cambubble');
+  el.addEventListener('pointerdown', (e) => {
+    if (!rec?.box) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('drag');
+    const b = rec.box;
+    const ox = e.clientX - (b.left + rec.bubble.x * b.width), oy = e.clientY - (b.top + rec.bubble.y * b.height);
+    let raf = 0;
+    el.onpointermove = (ev) => {
+      rec.bubble.x = (ev.clientX - ox - b.left) / b.width;
+      rec.bubble.y = (ev.clientY - oy - b.top) / b.height;
+      placeBubble();
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; syncBubble(); });
+    };
+    el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; el.classList.remove('drag'); syncBubble(); };
+  });
+  el.addEventListener('wheel', (e) => {
+    if (!rec?.box) return;
+    e.preventDefault();
+    rec.bubble.d = Math.min(0.45, Math.max(0.12, rec.bubble.d * Math.exp(-e.deltaY * 0.0025)));
+    placeBubble();
+    syncBubble();
+  }, { passive: false });
+}
+
+const replaceRecUi = () => { if (rec?.worker) placeRecUi(); };
+addEventListener('resize', replaceRecUi);
+stage.addEventListener('scroll', replaceRecUi, { passive: true });
 
 function countdown(target) {
   return new Promise((resolve) => {
@@ -1084,6 +1285,14 @@ function cleanupRecording() {
   if (!rec) return;
   clearInterval(rec.timer);
   rec.stream.getTracks().forEach((t) => t.stop());
+  rec.media?.getTracks().forEach((t) => t.stop());
+  rec.gen?.stop();
+  rec.worker?.postMessage({ type: 'stop' });
+  rec.audioCtx?.close().catch(() => {});
+  $('#recframe').hidden = true;
+  const bubble = $('#cambubble');
+  bubble.hidden = true;
+  $('video', bubble).srcObject = null;
   rec.target.classList.remove('rec-target', 'rec-tight');
   const bare = rec.spec.pane?.bare;
   if (bare) { rec.spec.pane.bare = false; rec.spec.pane.frozenScale = rec.prevFrozen || 0; }
@@ -1091,18 +1300,27 @@ function cleanupRecording() {
   document.body.classList.remove('rec-all');
   const pane = rec.spec.pane;
   rec = null;
+  for (const p of panes) p.ptrDown = false;
   if (bare && pane.el.isConnected) render(pane);
   setPointerTracking();
   updateRecUi();
 }
 
-function finishRecording(chunks, type) {
+async function finishRecording(chunks, type) {
   cleanupRecording();
   if (!chunks.length) { toast('No se grabó nada'); return; }
-  const blob = new Blob(chunks, { type });
+  const raw = new Blob(chunks, { type });
   const name = fileName('video', type.includes('mp4') ? 'mp4' : 'webm');
-  download(blob, name);
-  showRecDone(blob, name);
+  if (!type.includes('mp4')) { download(raw, name); toast('Video guardado'); return; }
+  try {
+    const parsed = parseFmp4(await raw.arrayBuffer());
+    // MP4 normal (no fragmentado): duración exacta, se adelanta bien y abre en cualquier reproductor
+    const full = new Blob([writeMp4(parsed)], { type: 'video/mp4' });
+    openEditor({ parsed, full, name });
+  } catch {
+    download(raw, name);
+    toast('Video guardado');
+  }
 }
 
 function updateRecUi() {
@@ -1121,27 +1339,220 @@ function updateRecUi() {
   $('use', pb).setAttribute('href', rec.paused ? '#i-play' : '#i-pause');
 }
 
-let doneTimer = 0;
-function showRecDone(blob, name) {
+/* ---------- editor: recorte, GIF y guardado ---------- */
+
+const ed = { open: false, saved: false };
+const fmtT = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+
+function openEditor({ parsed, full, name }) {
   const card = $('#recdone');
-  const video = $('video', card);
-  const url = URL.createObjectURL(blob);
-  if (card.url) setTimeout(URL.revokeObjectURL, 300000, card.url);
-  card.url = url;
-  video.src = url;
-  video.play().catch(() => {});
-  $('.rd-name', card).textContent = name;
+  const v = $('video', card);
+  if (ed.url) URL.revokeObjectURL(ed.url);
+  const dur = durationOf(parsed);
+  const url = URL.createObjectURL(full);
+  Object.assign(ed, { open: true, saved: false, parsed, full, name, dur, url, a: 0, b: 1, token: (ed.token || 0) + 1, gifBusy: false });
+  const t = videoTrackOf(parsed);
+  card.style.setProperty('--ar', `${t.width} / ${t.height}`);
+  v.src = url;
+  v.currentTime = 0;
+  v.play().catch(() => {});
+  for (const b of $$('.rd-btn', card)) { b.disabled = false; b.classList.remove('danger'); }
+  $('[data-a="discard"]', card).textContent = 'Descartar';
+  $('[data-a="gif"]', card).textContent = 'GIF';
+  $('[data-a="save"]', card).textContent = 'Guardar video';
   card.classList.remove('out');
   card.hidden = false;
-  const hide = () => {
-    card.classList.add('out');
-    card.addEventListener('animationend', () => { card.hidden = true; video.pause(); video.removeAttribute('src'); video.load(); }, { once: true });
+  setRange();
+  requestAnimationFrame(() => thumbs(ed.token));
+  edLoop();
+}
+
+function closeEditor() {
+  const card = $('#recdone');
+  if (!ed.open) return;
+  ed.open = false;
+  ed.token++;
+  cancelAnimationFrame(ed.raf);
+  card.classList.add('out');
+  card.addEventListener('animationend', () => {
+    if (ed.open) return;
+    card.hidden = true;
+    const v = $('video', card);
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+    if (ed.url) { URL.revokeObjectURL(ed.url); ed.url = null; }
+    ed.parsed = ed.full = null;
+  }, { once: true });
+}
+
+function setRange() {
+  const card = $('#recdone');
+  card.style.setProperty('--a', ed.a);
+  card.style.setProperty('--b', ed.b);
+  const a = ed.a * ed.dur, b = ed.b * ed.dur;
+  $('.rd-time', card).textContent = `${fmtT(a)} – ${fmtT(b)}  ·  ${(b - a).toFixed(1)} s`;
+}
+
+// Miniaturas de la tira: se dibujan una a una sin bloquear
+async function thumbs(token) {
+  const cv = $('#recdone .rd-strip');
+  const r = cv.getBoundingClientRect();
+  const k = devicePixelRatio || 1;
+  cv.width = Math.round(r.width * k);
+  cv.height = Math.round(r.height * k);
+  const g = cv.getContext('2d');
+  const t = videoTrackOf(ed.parsed);
+  const tw = (r.height * t.width) / t.height;
+  const n = Math.max(1, Math.ceil(r.width / tw));
+  const v = document.createElement('video');
+  v.muted = true;
+  v.preload = 'auto';
+  v.src = ed.url;
+  await new Promise((res) => { v.onloadeddata = res; v.onerror = res; });
+  for (let i = 0; i < n; i++) {
+    if (token !== ed.token) break;
+    v.currentTime = Math.min(ed.dur - 0.05, ((i + 0.5) * ed.dur) / n);
+    await new Promise((res) => { v.onseeked = res; setTimeout(res, 800); });
+    if (token !== ed.token) break;
+    g.drawImage(v, Math.round(i * tw * k), 0, Math.ceil(tw * k), cv.height);
+  }
+  v.removeAttribute('src');
+  v.load();
+}
+
+function edLoop() {
+  cancelAnimationFrame(ed.raf);
+  const card = $('#recdone');
+  const v = $('video', card);
+  const head = $('.rd-head', card);
+  const trim = $('.rd-trim', card);
+  const play = $('.rd-play use', card);
+  let w = trim.clientWidth;
+  let wasPaused = null;
+  const tick = () => {
+    if (!ed.open) return;
+    if (!v.paused && !ed.scrub && v.currentTime >= ed.b * ed.dur - 0.02) v.currentTime = ed.a * ed.dur;
+    w = trim.clientWidth || w;
+    head.style.transform = `translate3d(${(v.currentTime / ed.dur) * w}px, 0, 0)`;
+    if (wasPaused !== v.paused) { wasPaused = v.paused; play.setAttribute('href', v.paused ? '#i-play' : '#i-pause'); }
+    ed.raf = requestAnimationFrame(tick);
   };
-  clearTimeout(doneTimer);
-  doneTimer = setTimeout(hide, 7000);
-  card.onmouseenter = () => clearTimeout(doneTimer);
-  card.onmouseleave = () => { doneTimer = setTimeout(hide, 2500); };
-  $('.rd-open', card).onclick = () => window.open(url, '_blank');
+  ed.raf = requestAnimationFrame(tick);
+}
+
+// Busca sin atascar: si ya hay una búsqueda en curso, se guarda solo la última posición pedida
+function seekTo(v, t) {
+  if (v.seeking) { ed.pendingSeek = t; return; }
+  v.currentTime = t;
+  v.onseeked = () => { if (ed.pendingSeek != null) { const n = ed.pendingSeek; ed.pendingSeek = null; v.currentTime = n; } };
+}
+
+function togglePlay() {
+  const v = $('#recdone video');
+  if (v.paused) {
+    if (v.currentTime < ed.a * ed.dur || v.currentTime >= ed.b * ed.dur - 0.05) v.currentTime = ed.a * ed.dur;
+    v.play().catch(() => {});
+  } else v.pause();
+}
+
+function saveVideo() {
+  const whole = ed.a <= 0.0005 && ed.b >= 0.9995;
+  let blob = ed.full;
+  if (!whole) {
+    try { blob = new Blob([writeMp4(ed.parsed, ed.a * ed.dur, ed.b * ed.dur)], { type: 'video/mp4' }); }
+    catch (err) { toast('No se pudo recortar: ' + (err?.message || err)); return; }
+  }
+  download(blob, ed.name);
+  ed.saved = true;
+  const card = $('#recdone');
+  $('[data-a="save"]', card).textContent = 'Guardado';
+  $('[data-a="discard"]', card).textContent = 'Cerrar';
+  $('[data-a="discard"]', card).classList.remove('danger');
+  setTimeout(() => { if (ed.open) $('[data-a="save"]', card).textContent = 'Guardar video'; }, 1600);
+}
+
+async function exportGif(btn) {
+  if (ed.gifBusy) return;
+  const t = videoTrackOf(ed.parsed);
+  const config = decoderConfig(t);
+  if (!config || !window.VideoDecoder || !(await VideoDecoder.isConfigSupported(config).catch(() => ({}))).supported) {
+    toast('Este navegador no puede generar GIF');
+    return;
+  }
+  const k = Math.min(1, 720 / Math.max(t.width, t.height));
+  const outW = Math.max(2, Math.round((t.width * k) / 2) * 2);
+  const outH = Math.max(2, Math.round((t.height * k) / 2) * 2);
+  const a = ed.a * ed.dur, b = ed.b * ed.dur;
+  const samples = videoSamples(ed.parsed, a, b);
+  const token = ed.token;
+  ed.gifBusy = true;
+  btn.disabled = true;
+  btn.textContent = 'GIF 0 %';
+  const w = new Worker('gif-worker.js');
+  w.onmessage = (e) => {
+    const m = e.data;
+    if (m.progress != null) { if (token === ed.token) btn.textContent = `GIF ${Math.round(m.progress * 100)} %`; return; }
+    w.terminate();
+    ed.gifBusy = false;
+    if (token === ed.token) { btn.disabled = false; btn.textContent = 'GIF'; }
+    if (m.error) { toast('No se pudo crear el GIF: ' + m.error); return; }
+    download(m.done, ed.name ? ed.name.replace(/\.mp4$/, '.gif') : fileName('video', 'gif'));
+    toast(`GIF guardado · ${(m.done.size / 1048576).toFixed(1)} MB`);
+  };
+  w.postMessage({ config, samples, start: a, end: b, outW, outH, fps: 20 }, samples.map((s) => s.data));
+}
+
+function initEditor() {
+  const card = $('#recdone');
+  const v = $('video', card);
+  const trim = $('.rd-trim', card);
+  trim.addEventListener('pointerdown', (e) => {
+    if (!ed.open) return;
+    e.preventDefault();
+    trim.setPointerCapture(e.pointerId);
+    const h = e.target.closest('.rd-h');
+    const mode = h ? (h.classList.contains('l') ? 'a' : 'b') : 'seek';
+    const gap = Math.min(0.5, ed.dur / 2) / ed.dur;
+    const r = trim.getBoundingClientRect();
+    const resume = !v.paused;
+    ed.scrub = true;
+    v.pause();
+    card.classList.toggle('trimming', mode !== 'seek');
+    const move = (ev) => {
+      const f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
+      let at;
+      if (mode === 'a') { ed.a = Math.min(f, ed.b - gap); at = ed.a; }
+      else if (mode === 'b') { ed.b = Math.max(f, ed.a + gap); at = ed.b; }
+      else at = Math.min(ed.b, Math.max(ed.a, f));
+      setRange();
+      seekTo(v, at * ed.dur);
+    };
+    move(e);
+    trim.onpointermove = move;
+    trim.onpointerup = trim.onpointercancel = () => {
+      trim.onpointermove = null;
+      ed.scrub = false;
+      card.classList.remove('trimming');
+      if (mode !== 'seek') { ed.saved = false; $('[data-a="discard"]', card).textContent = 'Descartar'; }
+      if (mode === 'b') v.currentTime = ed.a * ed.dur;
+      if (resume || mode !== 'seek') v.play().catch(() => {});
+    };
+  });
+  $('.rd-play', card).addEventListener('click', togglePlay);
+  v.addEventListener('click', togglePlay);
+  card.addEventListener('click', (e) => {
+    const b = e.target.closest('.rd-btn');
+    if (!b || !ed.open) return;
+    if (b.dataset.a === 'save') saveVideo();
+    else if (b.dataset.a === 'gif') exportGif(b);
+    else if (b.dataset.a === 'discard') {
+      if (ed.saved || b.classList.contains('danger')) { closeEditor(); return; }
+      b.classList.add('danger');
+      b.textContent = '¿Descartar?';
+      setTimeout(() => { if (ed.open && !ed.saved) { b.classList.remove('danger'); b.textContent = 'Descartar'; } }, 2600);
+    }
+  });
 }
 
 /* ---------- modo preciso ---------- */
@@ -1405,6 +1816,12 @@ addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); urlInput.focus(); return; }
   if ((mod && e.key.toLowerCase() === 'r') || e.key === 'F5') { e.preventDefault(); reloadAll(); return; }
+  const typing = e.target.closest('input, select, textarea');
+  if (ed.open && !mod && !typing && !rec) {
+    if (e.key === ' ') { e.preventDefault(); togglePlay(); return; }
+    if (e.key === 'Enter') { e.preventDefault(); saveVideo(); return; }
+  }
+  if (e.key === 'Enter' && !$('#recsetup').hidden && !typing) { e.preventDefault(); $('#recgo').click(); return; }
   if (e.key === 'Escape') {
     if (rec && !rec.mr) { stopRecording(); return; }
     if (!$('#menu').hidden || !$('#settings').hidden) closePopovers();
@@ -1441,6 +1858,8 @@ new ResizeObserver(relayout).observe(stage);
     save(); // si la extensión se recarga, la pestaña vuelve a la misma página
   }
   initSettings();
+  initRecSetup();
+  initEditor();
   reflectSettings();
   renderRecent();
   urlInput.value = S.url;

@@ -153,24 +153,87 @@ body.rec-all .pane-bar { visibility: hidden; }
 #countdown span { display: block; animation: tick 1s var(--ease) both; }
 @keyframes tick { from { opacity: 0; transform: scale(1.35); } 25% { opacity: 1; transform: scale(1); } 85% { opacity: 1; } to { opacity: 0; transform: scale(.85); } }
 
+/* ---------- editor tras grabar: vista previa, recorte, GIF ---------- */
 #recdone {
-  position: fixed; right: 20px; bottom: 20px; z-index: 25;
-  display: flex; align-items: center; gap: 12px;
-  width: 330px; padding: 10px 12px 10px 10px;
-  border-radius: 14px;
-  background: var(--pop);
-  box-shadow: var(--shadow-pop);
-  animation: card-in .45s var(--spring);
+  --a: 0; --b: 1; --ar: 9 / 16;
+  position: fixed; left: 50%; bottom: 20px; z-index: 25;
+  width: min(640px, calc(100vw - 32px)); margin-left: calc(min(640px, calc(100vw - 32px)) / -2);
+  padding: 12px; border-radius: 16px;
+  background: var(--pop); box-shadow: var(--shadow-pop);
+  animation: ed-in .5s var(--spring);
 }
-#recdone.out { animation: card-out .28s ease-in forwards; }
-@keyframes card-in { from { opacity: 0; transform: translateX(40px) scale(.96); } }
-@keyframes card-out { to { opacity: 0; transform: translateX(40px) scale(.96); } }
-#recdone video { width: 64px; height: 64px; flex: none; border-radius: 8px; object-fit: cover; background: #000; }
-.rd-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.rd-info b { font-weight: 600; }
-.rd-name { font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rd-open { height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--field); font-weight: 500; transition: background-color .12s; }
-.rd-open:hover { background: var(--press); }
+#recdone.out { animation: ed-out .26s ease-in forwards; pointer-events: none; }
+@keyframes ed-in { from { opacity: 0; transform: translateY(28px) scale(.97); } }
+@keyframes ed-out { to { opacity: 0; transform: translateY(20px) scale(.98); } }
+.rd-preview { position: relative; height: min(44vh, 380px); border-radius: 10px; background: #0c0c0d; overflow: hidden; }
+.rd-preview video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
+.rd-trim { position: relative; height: 48px; margin: 12px 4px 0; touch-action: none; }
+.rd-strip { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; background: var(--field); }
+.rd-dim { position: absolute; top: 0; bottom: 0; background: rgba(0, 0, 0, .5); pointer-events: none; }
+.rd-dim.l { left: 0; width: calc(var(--a) * 100%); border-radius: 8px 0 0 8px; }
+.rd-dim.r { right: 0; width: calc((1 - var(--b)) * 100%); border-radius: 0 8px 8px 0; }
+.rd-range {
+  position: absolute; top: -2px; bottom: -2px;
+  left: calc(var(--a) * 100% - 12px); right: calc((1 - var(--b)) * 100% - 12px);
+  border: solid #ffcc00; border-width: 3px 12px; border-radius: 8px; pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .2);
+}
+.rd-h { position: absolute; top: -3px; bottom: -3px; width: 24px; pointer-events: auto; cursor: ew-resize; }
+.rd-h.l { left: -18px; }
+.rd-h.r { right: -18px; }
+.rd-h::after { content: ""; position: absolute; top: 50%; left: 50%; width: 3px; height: 14px; margin: -7px 0 0 -1.5px; border-radius: 2px; background: rgba(0, 0, 0, .45); }
+#recdone.trimming .rd-range { box-shadow: 0 0 0 3px rgba(255, 204, 0, .25), 0 1px 4px rgba(0, 0, 0, .2); }
+.rd-head { position: absolute; top: -6px; bottom: -6px; left: -1px; width: 2px; border-radius: 1px; background: #fff; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .35); pointer-events: none; will-change: transform; }
+.rd-bar { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.rd-play { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 15px; background: var(--field); transition: background-color .12s; }
+.rd-play:hover { background: var(--press); }
+.rd-play svg { width: 14px; height: 14px; }
+.rd-time { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: pre; }
+.rd-sp { flex: 1; }
+.rd-btn { height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--field); font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; transition: background-color .12s, color .12s; }
+.rd-btn:hover { background: var(--press); }
+.rd-btn:disabled { opacity: .7; }
+.rd-btn.primary { background: var(--accent); color: #fff; }
+.rd-btn.primary:hover { filter: brightness(1.08); }
+.rd-btn.danger { background: #ff3b30; color: #fff; }
+
+/* ---------- panel de grabación ---------- */
+#recsetup { width: 340px; }
+#recsetup .seg button:disabled { opacity: .35; }
+.rec-go {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%; height: 34px; border: 0; border-radius: 9px;
+  background: #ff3b30; color: #fff; font-weight: 600; font-size: 13px;
+  transition: filter .12s, transform .12s var(--ease);
+}
+.rec-go:hover { filter: brightness(1.06); }
+.rec-go:active { transform: scale(.98); }
+.rec-go i { width: 10px; height: 10px; border-radius: 50%; background: #fff; }
+
+/* guía del lienzo: lo que queda dentro es el video */
+#recframe {
+  position: fixed; z-index: 20; pointer-events: none;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .95), 0 0 0 2.5px rgba(0, 0, 0, .18);
+  animation: fade-in .3s var(--ease);
+}
+#recframe span {
+  position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 6px;
+  background: rgba(20, 20, 22, .62); color: #fff; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums;
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+}
+@keyframes fade-in { from { opacity: 0; } }
+
+/* burbuja de cámara (vista previa; la del video la dibuja el compositor) */
+#cambubble {
+  position: fixed; left: 0; top: 0; z-index: 21;
+  border-radius: 50%; overflow: hidden; background: #1c1c1e;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .3), 0 0 0 1.5px rgba(255, 255, 255, .22);
+  cursor: grab; touch-action: none; will-change: transform;
+  animation: fade-in .3s var(--ease);
+}
+#cambubble.drag { cursor: grabbing; box-shadow: 0 16px 40px rgba(0, 0, 0, .35), 0 0 0 1.5px rgba(255, 255, 255, .35); }
+#cambubble video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); pointer-events: none; }
 
 /* ---------- escenario ---------- */
 #stage { flex: 1; overflow: auto; overscroll-behavior: contain; position: relative; transition: background-color .25s; }
