@@ -1,8 +1,11 @@
 // Catálogo de dispositivos y geometría. Medidas en píxeles CSS (viewport real del dispositivo).
 
 export const DEVICES = [
-  { id: 'iphone-17-pro-max', name: 'iPhone 17 Pro Max / 16 Pro Max', group: 'iPhone', w: 440, h: 956, dpr: 3, os: 'ios', frame: 'island' },
-  { id: 'iphone-17-pro', name: 'iPhone 17 Pro / 16 Pro', group: 'iPhone', w: 402, h: 874, dpr: 3, os: 'ios', frame: 'island' },
+  // Plegable: w/h es la pantalla exterior (cerrado); fold es la interior (abierto, apaisada de fábrica).
+  // Apple: exterior 1398×2034 y interior 2670×1878 px; a 3x son 466×678 y 890×626 puntos.
+  { id: 'iphone-duo', name: 'iPhone Duo', group: 'iPhone', w: 466, h: 678, dpr: 3, os: 'ios', frame: 'duo', fold: { w: 890, h: 626, frame: 'duo-open' } },
+  { id: 'iphone-18-pro-max', name: 'iPhone 18 Pro Max / 17 Pro Max', group: 'iPhone', w: 440, h: 956, dpr: 3, os: 'ios', frame: 'island' },
+  { id: 'iphone-18-pro', name: 'iPhone 18 Pro / 17 Pro', group: 'iPhone', w: 402, h: 874, dpr: 3, os: 'ios', frame: 'island' },
   { id: 'iphone-air', name: 'iPhone Air', group: 'iPhone', w: 420, h: 912, dpr: 3, os: 'ios', frame: 'island' },
   { id: 'iphone-17', name: 'iPhone 17', group: 'iPhone', w: 402, h: 874, dpr: 3, os: 'ios', frame: 'island' },
   { id: 'iphone-16-plus', name: 'iPhone 16 Plus / 15 Plus', group: 'iPhone', w: 430, h: 932, dpr: 3, os: 'ios', frame: 'island' },
@@ -14,9 +17,10 @@ export const DEVICES = [
   { id: 'iphone-se', name: 'iPhone SE', group: 'iPhone', w: 375, h: 667, dpr: 2, os: 'ios', frame: 'home' },
   { id: 'iphone-8-plus', name: 'iPhone 8 Plus', group: 'iPhone', w: 414, h: 736, dpr: 3, os: 'ios', frame: 'home' },
 
-  { id: 'pixel-9-pro-xl', name: 'Pixel 9 Pro XL', group: 'Android', w: 427, h: 952, dpr: 3, os: 'android', frame: 'punch', model: 'Pixel 9 Pro XL' },
+  { id: 'pixel-11-pro-xl', name: 'Pixel 11 Pro XL / 9 Pro XL', group: 'Android', w: 427, h: 952, dpr: 3, os: 'android', frame: 'punch', model: 'Pixel 11 Pro XL' },
+  { id: 'pixel-11-pro', name: 'Pixel 11 Pro / 9 Pro', group: 'Android', w: 410, h: 914, dpr: 3.125, os: 'android', frame: 'punch', model: 'Pixel 11 Pro' },
   { id: 'pixel-9', name: 'Pixel 9 / 8 / 7', group: 'Android', w: 412, h: 915, dpr: 2.625, os: 'android', frame: 'punch', model: 'Pixel 9' },
-  { id: 'galaxy-s25-ultra', name: 'Galaxy S25 Ultra', group: 'Android', w: 412, h: 891, dpr: 3.5, os: 'android', frame: 'punch', model: 'SM-S938B' },
+  { id: 'galaxy-s26-ultra', name: 'Galaxy S26 Ultra / S25 Ultra', group: 'Android', w: 412, h: 891, dpr: 3.5, os: 'android', frame: 'punch', model: 'SM-S938B' },
   { id: 'galaxy-s24-ultra', name: 'Galaxy S24 Ultra', group: 'Android', w: 384, h: 824, dpr: 3.75, os: 'android', frame: 'punch', model: 'SM-S928B' },
   { id: 'galaxy-s24', name: 'Galaxy S25 / S24', group: 'Android', w: 360, h: 780, dpr: 3, os: 'android', frame: 'punch', model: 'SM-S931B' },
   { id: 'galaxy-a55', name: 'Galaxy A55', group: 'Android', w: 384, h: 854, dpr: 2.8125, os: 'android', frame: 'punch', model: 'SM-A556B' },
@@ -42,14 +46,19 @@ export const DEVICES = [
 ];
 
 // ids antiguos que ya no existen
-export const ALIASES = { 'iphone-16-pro-max': 'iphone-17-pro-max', 'iphone-16-pro': 'iphone-17-pro' };
+export const ALIASES = {
+  'iphone-16-pro-max': 'iphone-18-pro-max', 'iphone-16-pro': 'iphone-18-pro',
+  'iphone-17-pro-max': 'iphone-18-pro-max', 'iphone-17-pro': 'iphone-18-pro',
+  'pixel-9-pro-xl': 'pixel-11-pro-xl', 'galaxy-s25-ultra': 'galaxy-s26-ultra',
+};
 
 export const PRESETS = [
-  { id: 'ios-android', name: 'iPhone + Android', devices: ['iphone-17-pro', 'pixel-9'] },
-  { id: 'phones', name: 'Todos los tamaños de teléfono', devices: ['iphone-se', 'iphone-16', 'iphone-17-pro-max', 'galaxy-s24'] },
-  { id: 'phone-tablet', name: 'Teléfono + tablet', devices: ['iphone-17-pro', 'ipad-air'] },
+  { id: 'ios-android', name: 'iPhone + Android', devices: ['iphone-18-pro', 'pixel-9'] },
+  { id: 'duo', name: 'iPhone Duo cerrado + abierto', devices: [{ id: 'iphone-duo', posture: 'closed' }, { id: 'iphone-duo', posture: 'open' }] },
+  { id: 'phones', name: 'Todos los tamaños de teléfono', devices: ['iphone-se', 'iphone-16', 'iphone-18-pro-max', 'galaxy-s24'] },
+  { id: 'phone-tablet', name: 'Teléfono + tablet', devices: ['iphone-18-pro', 'ipad-air'] },
   { id: 'responsive', name: 'Teléfono, tablet y escritorio', devices: ['iphone-16', 'ipad-mini', 'laptop-hd'] },
-  { id: 'apple', name: 'Familia Apple', devices: ['iphone-se', 'iphone-17-pro', 'ipad-mini'] },
+  { id: 'apple', name: 'Familia Apple', devices: ['iphone-se', 'iphone-18-pro', 'iphone-duo', 'ipad-mini'] },
   { id: 'android', name: 'Familia Android', devices: ['galaxy-s24', 'pixel-9', 'galaxy-tab-s9'] },
 ];
 
@@ -70,6 +79,8 @@ export const GEO = {
 // bezel: [arriba, derecha, abajo, izquierda]
 export const FRAMES = {
   island: { bezel: [13, 13, 13, 13], radius: 66, screenRadius: 54 },
+  duo: { bezel: [11, 11, 11, 11], radius: 54, screenRadius: 44 },
+  'duo-open': { bezel: [11, 11, 11, 11], radius: 50, screenRadius: 40 },
   notch: { bezel: [13, 13, 13, 13], radius: 60, screenRadius: 47 },
   home: { bezel: [74, 17, 74, 17], radius: 56, screenRadius: 3 },
   punch: { bezel: [11, 11, 11, 11], radius: 46, screenRadius: 36 },
@@ -85,8 +96,17 @@ export function bezelFor(frame, land) {
   return land ? [l, t, r, b] : [t, r, b, l];
 }
 
-const STATUS = { island: 54, notch: 47, home: 20, punch: 32, tablet: 24 };
-const CUTOUT_SIDE = { island: 59, notch: 47 };
+const STATUS = { island: 54, duo: 50, notch: 47, home: 20, punch: 32, tablet: 24, 'duo-open': 28 };
+const CUTOUT_SIDE = { island: 59, duo: 46, notch: 47 };
+
+// Interfaz de tablet (barra de estado fina, barra de Safari arriba): iPad y la pantalla interior del Duo
+export const tabletUi = (d) => d.frame === 'tablet' || d.frame === 'duo-open';
+
+// Dispositivo efectivo según la postura: cerrado usa la pantalla exterior; abierto o a medio abrir, la interior
+export function withPosture(d, posture) {
+  if (!d.fold || posture === 'closed') return d;
+  return { ...d, w: d.fold.w, h: d.fold.h, frame: d.fold.frame };
+}
 
 export const isMobile = (d) => d.os === 'ios' || d.os === 'android';
 const hasBars = (d) => isMobile(d) && d.frame !== 'generic';
@@ -101,7 +121,7 @@ export function layout(d, land, mode, cw, ch) {
   const L = { sw, sh, status: 0, home: 0, homeOverlay: 0, left: 0, right: 0, topBar: 0, bottomBar: 0, floatBar: false };
   if (hasBars(d)) {
     const ios = d.os === 'ios';
-    const tablet = d.frame === 'tablet';
+    const tablet = tabletUi(d);
     const phoneLand = land && !tablet;
     const homeH = ios ? (d.frame === 'home' ? 0 : tablet ? 20 : phoneLand ? 21 : 34) : 24;
     if (mode === 'full') {

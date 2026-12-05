@@ -150,8 +150,22 @@ async function openPrecise(p) {
     scale,
     screenWidth: p.sw,
     screenHeight: p.sh,
-    screenOrientation: { type: p.land ? 'landscapePrimary' : 'portraitPrimary', angle: p.land ? 90 : 0 },
+    screenOrientation: { type: p.sw > p.sh ? 'landscapePrimary' : 'portraitPrimary', angle: p.land ? 90 : 0 },
   });
+  if (p.env?.fold) {
+    // Plegables: postura y pliegue reales, así también responden las media queries CSS
+    // (device-posture, horizontal/vertical-viewport-segments)
+    try { await send('Emulation.setDevicePostureOverride', { posture: { type: p.env.posture } }); } catch {}
+    const seg = p.env.segs;
+    if (seg) {
+      const vertical = seg[0][1] === seg[1][1];
+      try {
+        await send('Emulation.setDisplayFeaturesOverride', {
+          features: [{ orientation: vertical ? 'vertical' : 'horizontal', offset: vertical ? seg[1][0] : seg[1][1], maskLength: 0 }],
+        });
+      } catch {}
+    }
+  }
   if (p.touchDevice) {
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     if (p.touch) await send('Emulation.setEmitTouchEventsForMouse', { enabled: true, configuration: 'mobile' });
