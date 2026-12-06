@@ -68,9 +68,12 @@ export function initPalette(c) {
   });
 }
 
-export function openPalette() {
+let prevFocus = null;
+
+function openPalette() {
   if (open) return;
   open = true;
+  prevFocus = document.activeElement;
   ctx.onOpen?.();
   items = ctx.buildItems().map((it) => ({
     ...it,
@@ -90,6 +93,8 @@ export function closePalette() {
   if (!open) return;
   open = false;
   $('#cmdk').hidden = true;
+  prevFocus?.focus?.();
+  prevFocus = null;
 }
 
 export function togglePalette() {
@@ -126,6 +131,8 @@ function render() {
       frag.append(el('div', { className: 'ck-grp', textContent: it.group }));
     }
     const row = el('div', { className: 'ck-row' + (idx === sel ? ' sel' : '') });
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', idx === sel ? 'true' : 'false');
     row.dataset.i = idx;
     if (it.icon) {
       const ico = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -152,6 +159,7 @@ function syncActive(scroll = true) {
   for (const r of list.querySelectorAll('.ck-row')) {
     const on = +r.dataset.i === sel;
     r.classList.toggle('sel', on);
+    r.setAttribute('aria-selected', on ? 'true' : 'false');
     if (on && scroll) r.scrollIntoView({ block: 'nearest' });
   }
 }

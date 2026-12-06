@@ -48,8 +48,16 @@ export function attachOverlay(p, node, index) {
   // recupera la capa guardada para este dispositivo
   p.ovlKey = 'pane-' + index;
   idb('readonly', (s) => s.get(p.ovlKey)).then((saved) => {
-    if (saved?.blob) show(p, saved.blob, { ...DEFAULT, ...saved });
+    if (!p.removed && saved?.blob) show(p, saved.blob, { ...DEFAULT, ...saved });
   }).catch(() => {});
+}
+
+export function destroyOverlay(p) {
+  p.removed = true;
+  p.ovlSeq = (p.ovlSeq || 0) + 1;
+  if (p.ovl?.url) URL.revokeObjectURL(p.ovl.url);
+  p.ovl = null;
+  if (current === p) current = null;
 }
 
 export function overlayScroll(p, m) {
@@ -69,7 +77,7 @@ export function toggleOverlay(p) {
   return true;
 }
 
-export function removeOverlay(p) {
+function removeOverlay(p) {
   if (!p.ovl) return;
   URL.revokeObjectURL(p.ovl.url);
   p.ovl = null;
@@ -102,7 +110,7 @@ async function show(p, blob, opts) {
     else img.removeAttribute('src');
     return;
   }
-  if (p.ovlSeq !== seq) { URL.revokeObjectURL(url); return; }
+  if (p.ovlSeq !== seq || p.removed) { URL.revokeObjectURL(url); return; }
   if (prevUrl) URL.revokeObjectURL(prevUrl);
   p.ovl = { ...opts, blob, url, name: blob.name || 'Diseño', w: img.naturalWidth, h: img.naturalHeight };
   p.ovlBtn.classList.add('has');
@@ -128,8 +136,8 @@ function apply(p) {
   if (!o) return;
   layer.style.opacity = o.blend === 'difference' ? 1 : o.opacity;
   layer.style.mixBlendMode = o.blend;
-  // Página: sobre el contenido, bajo las barras del sistema/navegador. Pantalla: sobre todo salvo la isla
-  layer.style.zIndex = o.align === 'page' ? 2 : 7;
+  // Página: sobre el contenido, bajo las barras del sistema/navegador. Pantalla: sobre las barras, bajo el teclado y la isla
+  layer.style.zIndex = o.align === 'page' ? 2 : 6;
   place(p);
 }
 

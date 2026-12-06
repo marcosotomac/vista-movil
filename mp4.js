@@ -2,8 +2,6 @@
 // opcionalmente recortado. No recodifica: copia las muestras y usa una lista de edición (elst)
 // para que el corte sea exacto aunque el fotograma clave más cercano quede un poco antes.
 
-const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'mvex', 'moof', 'traf', 'edts', 'dinf']);
-
 function* boxes(v, start, end) {
   let o = start;
   while (o + 8 <= end) {
@@ -305,10 +303,6 @@ export function writeMp4(parsed, start = 0, end = Infinity) {
 }
 
 /* ---------- pistas nuevas (render con recodificación) ---------- */
-
-export function audioTrackOf(parsed) {
-  return parsed.tracks.find((t) => t.handler === 'soun') || null;
-}
 
 // AudioDecoderConfig de una pista AAC: canales y frecuencia del mp4a, AudioSpecificConfig del esds
 export function audioConfig(track) {

@@ -6,6 +6,7 @@ let ctx = null;
 let modalTake = null;
 let running = null; // { cancelled, total, saved }
 let batchStarting = false;
+let prevFocus = null;
 
 const QUICK_DEVICES = ['iphone-18-pro', 'iphone-se', 'pixel-11-pro', 'galaxy-s24', 'ipad-air'];
 const THEMES = [
@@ -74,7 +75,6 @@ export function openBatch(take) {
     return b;
   }));
 
-  const curLang = ctx.currentLang();
   const langsEl = $('.bm-chips[data-g="lang"]', modal);
   langsEl.replaceChildren(...LANGS.map((l) => {
     const on = l.v === '__keep__';
@@ -85,13 +85,17 @@ export function openBatch(take) {
   }));
 
   updateSummary();
+  prevFocus = document.activeElement;
   modal.hidden = false;
+  $('[data-a="go"]', modal)?.focus();
 }
 
 export function closeBatch() {
   const modal = $('#batchmodal');
   if (modal) modal.hidden = true;
   modalTake = null;
+  prevFocus?.focus?.();
+  prevFocus = null;
 }
 
 function selectedMatrix() {
@@ -172,12 +176,29 @@ async function startBatch() {
   masterTrack.contentHint = 'motion';
   masterTrack.addEventListener('ended', () => { state.cancelled = true; ctx.abortVariant(); }, { once: true });
 
-  // Restringir la pista maestra una sola vez al contenedor del dispositivo activo
+  // Restringir o recortar la pista maestra al contenedor del dispositivo activo antes de clonar
+  let scoped = false;
   try {
     if (window.RestrictionTarget && masterTrack.restrictTo) {
       await masterTrack.restrictTo(await RestrictionTarget.fromElement(pane.sizer));
+      scoped = true;
     }
   } catch {}
+  if (!scoped) {
+    try {
+      if (window.CropTarget && masterTrack.cropTo) {
+        await masterTrack.cropTo(await CropTarget.fromElement(pane.sizer));
+        scoped = true;
+      }
+    } catch {}
+  }
+  if (!scoped) {
+    stream.getTracks().forEach((t) => t.stop());
+    running = null;
+    updatePill(0, 0);
+    toast('No se pudo aislar el dispositivo para el lote. Selecciona esta pestaña al capturar.');
+    return;
+  }
 
   try {
     for (let i = 0; i < combos.length; i++) {
@@ -189,7 +210,7 @@ async function startBatch() {
       if (state.cancelled) break;
       const parts = [slug(take.name), slug(c.dev.label), slug(c.theme.label), effLang ? slug(effLang) : ''].filter(Boolean);
       const fname = `${parts.join('-')}.mp4`;
-      const ok = await ctx.recordVariant({ stream, pane, take, fileName: fname });
+      const ok = await ctx.recordVariant({ stream, pane, take, fileName: fname, scoped });
       if (ok) state.saved++;
     }
   } finally {

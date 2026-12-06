@@ -22,7 +22,7 @@ export function detectIdle(acts, dur, { min = 2, after = 0.8, before = 0.4 } = {
 const round = (x) => Math.round(x * 1000) / 1000;
 
 // Lo que queda de [A, B] al quitar los cortes
-export function keptRanges(A, B, cuts) {
+function keptRanges(A, B, cuts) {
   let kept = [[A, B]];
   for (const c of cuts) {
     kept = kept.flatMap(([x, y]) => (c.b <= x || c.a >= y ? [[x, y]] : [[x, Math.min(y, c.a)], [Math.max(x, c.b), y]]));
@@ -81,14 +81,4 @@ export function addCut(cuts, c) {
   const i = out.findIndex((x) => x.fresh);
   out.forEach((x) => delete x.fresh);
   return { cuts: out, index: i };
-}
-
-// Posición en la salida de un instante del original (o null si cae en un corte)
-export function outTimeAt(segs, t) {
-  let o = 0;
-  for (const s of segs) {
-    if (t >= s.s0 && t < s.s1) return o + (t - s.s0) / s.speed;
-    o += (s.s1 - s.s0) / s.speed;
-  }
-  return null;
 }

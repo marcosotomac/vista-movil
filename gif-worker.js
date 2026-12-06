@@ -131,10 +131,23 @@ class GifWriter {
   }
   flush() {
     if (!this.pending) return;
-    const d = Math.max(2, Math.round(this.pending.delay));
-    // control gráfico: no desechar, transparencia en el índice 255
-    this.parts.push(new Uint8Array([0x21, 0xf9, 0x04, 0x05, d & 255, d >> 8, TRANSPARENT, 0]));
-    this.parts.push(new Uint8Array(this.pending.body));
+    let rem = Math.max(2, Math.round(this.pending.delay));
+    let first = true;
+    while (rem > 0) {
+      const d = Math.min(65535, rem);
+      rem -= d;
+      // control gráfico: no desechar, transparencia en el índice 255
+      this.parts.push(new Uint8Array([0x21, 0xf9, 0x04, 0x05, d & 255, d >> 8, TRANSPARENT, 0]));
+      if (first) {
+        this.parts.push(new Uint8Array(this.pending.body));
+        first = false;
+      } else {
+        // fotograma 1×1 transparente para extender pausas > 655 s sin desbordar uint16
+        const pad = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 0, 2];
+        lzw(new Uint8Array([1]), 2, pad);
+        this.parts.push(new Uint8Array(pad));
+      }
+    }
     this.pending = null;
   }
   finish() {
@@ -160,9 +173,17 @@ onmessage = async (e) => {
     let last = null;
     const queue = [];
     let failed = null;
+    let wake = null;
     const decoder = new VideoDecoder({
       output: (f) => queue.push(f),
-      error: (err) => { failed = err; },
+      error: (err) => { failed = err; wake?.(); },
+    });
+    const waitDequeue = () => new Promise((resolve) => {
+      if (failed || decoder.decodeQueueSize <= 6 || decoder.state === 'closed') { resolve(); return; }
+      const ac = new AbortController();
+      const done = () => { ac.abort(); wake = null; resolve(); };
+      wake = done;
+      decoder.addEventListener('dequeue', done, { once: true, signal: ac.signal });
     });
     decoder.configure({ codec: config.codec, description: config.description, optimizeForLatency: false });
     // En cada instante del GIF se muestra el último fotograma del video anterior a ese instante
@@ -185,8 +206,10 @@ onmessage = async (e) => {
       }
     };
     for (const s of samples) {
+      if (failed) throw failed;
       decoder.decode(new EncodedVideoChunk({ type: s.key ? 'key' : 'delta', timestamp: s.ts, duration: s.dur, data: s.data }));
-      if (decoder.decodeQueueSize > 6) await new Promise((r) => decoder.addEventListener('dequeue', r, { once: true }));
+      if (decoder.decodeQueueSize > 6) await waitDequeue();
+      if (failed) throw failed;
       drain();
     }
     await decoder.flush();
@@ -194,7 +217,7 @@ onmessage = async (e) => {
     drain();
     emitUntil(Infinity);
     last?.close();
-    decoder.close();
+    if (decoder.state !== 'closed') decoder.close();
     postMessage({ done: gif.finish() });
   } catch (err) {
     postMessage({ error: String(err?.message || err) });

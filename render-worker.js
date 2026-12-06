@@ -47,7 +47,15 @@ async function render({ buffer, tracks, origin, segments }) {
     if (p - done > 0.01) { done = p; postMessage({ progress: Math.min(1, p) }); }
   };
   const video = await renderVideo(buffer, vt, origin, tl, (f) => progress('v', f));
-  const audio = at ? await renderAudio(buffer, at, origin, tl, (f) => progress('a', f)).catch(() => null) : null;
+  let audio = null, audioDropped = false;
+  if (at) {
+    try {
+      audio = await renderAudio(buffer, at, origin, tl, (f) => progress('a', f));
+      if (!audio) audioDropped = true;
+    } catch {
+      audioDropped = true;
+    }
+  }
 
   // un solo búfer con las muestras de ambas pistas; writeMp4 lo trata como la grabación original
   const all = [video, audio].filter(Boolean);
@@ -65,7 +73,7 @@ async function render({ buffer, tracks, origin, segments }) {
   });
   const parsed = { buffer: buf.buffer, tracks: outTracks };
   const mp4 = writeMp4(parsed);
-  return { mp4: mp4.buffer, parsed, duration: tl.total };
+  return { mp4: mp4.buffer, parsed, duration: tl.total, audioDropped };
 }
 
 /* ---------- video ---------- */

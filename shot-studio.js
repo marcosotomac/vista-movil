@@ -10,6 +10,7 @@ let srcBmp = null;
 let srcName = 'captura.png';
 let bgCache = null; // { key, bmp }
 let bgThumb = null;
+let prevFocus = null;
 let state = {
   bg: 'oceano',
   ratio: 'auto',
@@ -25,11 +26,19 @@ let lastImgRect = { x: 0, y: 0, w: 1, h: 1, cw: 1, ch: 1 };
 
 export const isShotStudioOpen = () => open;
 
+export function refreshShotBg() {
+  return getBgImage().then((b) => {
+    if (bgThumb) { URL.revokeObjectURL(bgThumb); bgThumb = null; }
+    if (b) bgThumb = URL.createObjectURL(b);
+    if (open) { invalidateBg(); reflectUi(); redraw(); }
+  }).catch(() => {});
+}
+
 export function initShotStudio() {
   const modal = $('#shotstudio');
   const cv = $('#shotcanvas');
 
-  getBgImage().then((b) => { if (b) bgThumb = URL.createObjectURL(b); });
+  refreshShotBg();
 
   modal.addEventListener('click', (e) => {
     if (e.target === modal) { closeShotStudio(); return; }
@@ -50,7 +59,7 @@ export function initShotStudio() {
       return;
     }
     if (b.dataset.sratio) { state.ratio = b.dataset.sratio; invalidateBg(); reflectUi(); redraw(); return; }
-    if (b.dataset.stool) { state.tool = state.tool === b.dataset.stool ? 'none' : b.dataset.stool; reflectUi(); return; }
+    if (b.dataset.stool) { state.tool = b.dataset.stool; reflectUi(); return; }
     if (b.dataset.scol) { state.color = b.dataset.scol; reflectUi(); return; }
   });
 
@@ -135,11 +144,14 @@ export function openShotStudio({ bmp, name = 'captura.png', hasFrame = true, isF
   state.tool = 'pin';
   invalidateBg();
   open = true;
+  prevFocus = document.activeElement;
   const modal = $('#shotstudio');
   $('.ss-title', modal).textContent = isFullPage ? 'Estudio · Página completa' : 'Estudio de captura';
   $('.ss-dim', modal).textContent = `${bmp.width} × ${bmp.height}`;
   reflectUi();
   modal.hidden = false;
+  refreshShotBg();
+  $('[data-a="copy"]', modal)?.focus();
   requestAnimationFrame(() => redraw());
 }
 
@@ -151,6 +163,8 @@ export function closeShotStudio() {
   srcBmp?.close();
   srcBmp = null;
   invalidateBg();
+  prevFocus?.focus?.();
+  prevFocus = null;
 }
 
 export function undoShotAnn() {
@@ -360,10 +374,12 @@ async function renderTo(cv, { forExport = false } = {}) {
 }
 
 function drawChecker(g, W, H) {
+  const dark = document.documentElement.dataset.theme === 'dark'
+    || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
   const s = 16;
-  g.fillStyle = '#e5e7eb';
+  g.fillStyle = dark ? '#1f1f22' : '#e5e7eb';
   g.fillRect(0, 0, W, H);
-  g.fillStyle = '#f8fafc';
+  g.fillStyle = dark ? '#2a2a2e' : '#f8fafc';
   for (let y = 0; y < H; y += s) for (let x = ((y / s) & 1) * s; x < W; x += s * 2) g.fillRect(x, y, s, s);
 }
 

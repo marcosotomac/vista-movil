@@ -106,7 +106,7 @@ export async function initTakes(c) {
     if (!take) return;
     if (act === 'play') playTake(take, false);
     else if (act === 'recplay') playTake(take, true);
-    else if (act === 'more') takeMenu(b, row, take);
+    else if (act === 'more') takeMenu(b, take);
   });
 }
 
@@ -123,7 +123,7 @@ function downloadText(text, name, mime) {
 }
 
 // Convierte una toma grabada en un test limpio de Playwright (.spec.ts)
-export function takeToPlaywright(take) {
+function takeToPlaywright(take) {
   const q = (s) => JSON.stringify(String(s ?? ''));
   const lines = [];
   lines.push("import { test, expect } from '@playwright/test';");
@@ -154,32 +154,37 @@ export function takeToPlaywright(take) {
       continue;
     }
     if (st.k === 'char' || st.k === 'selall' || (st.k === 'key' && st.key === 'Backspace')) {
-      // agrupa pulsaciones de escritura sobre el mismo campo en un fill() limpio
+      // agrupa pulsaciones seguidas sobre el mismo campo: fill() si hubo selección total, pressSequentially() si añadió texto
       const sel = st.sel;
-      let buf = '', isSecret = !!st.sec;
+      let buf = '', isSecret = !!st.sec, cleared = st.k === 'selall';
       let j = i;
       while (j < steps.length) {
         const x = steps[j];
         if (x.sel !== sel) break;
         if (x.sec) isSecret = true;
         if (x.k === 'char') buf += x.ch;
-        else if (x.k === 'selall') buf = '';
+        else if (x.k === 'selall') { buf = ''; cleared = true; }
         else if (x.k === 'key' && x.key === 'Backspace') buf = buf.slice(0, -1);
         else break;
         j++;
       }
       const valExpr = isSecret ? `process.env.TEST_PASSWORD ?? '••••••••'` : q(buf);
-      if (sel) lines.push(`  await page.locator(${q(sel)}).fill(${valExpr});${isSecret ? ' // contraseña omitida' : ''}`);
-      else if (buf) lines.push(`  await page.keyboard.type(${valExpr});`);
+      if (sel) {
+        const method = cleared || isSecret ? 'fill' : 'pressSequentially';
+        lines.push(`  await page.locator(${q(sel)}).${method}(${valExpr});${isSecret ? ' // contraseña omitida' : ''}`);
+      } else if (buf) {
+        lines.push(`  await page.keyboard.type(${valExpr});`);
+      }
       i = j;
       continue;
     }
     if (st.k === 'tap') {
-      // si justo después viene escritura sobre el mismo selector, fill() ya hace focus/click
-      const next = steps[i + 1];
-      if (st.sel && next && next.sel === st.sel && (next.k === 'char' || next.k === 'setval')) { i++; continue; }
       if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).click();`);
-      else lines.push(`  await page.mouse.click(${Math.round((Number(st.rx) || 0.5) * (Number(take.vp?.w) || 390))}, ${Math.round((Number(st.ry) || 0.5) * (Number(take.vp?.h) || 844))});`);
+      else {
+        const rx = Number.isFinite(Number(st.rx)) ? Number(st.rx) : 0.5;
+        const ry = Number.isFinite(Number(st.ry)) ? Number(st.ry) : 0.5;
+        lines.push(`  await page.mouse.click(${Math.round(rx * (Number(take.vp?.w) || 390))}, ${Math.round(ry * (Number(take.vp?.h) || 844))});`);
+      }
     } else if (st.k === 'setval') {
       const valExpr = st.sec ? `process.env.TEST_PASSWORD ?? '••••••••'` : q(st.val ?? '');
       if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).fill(${valExpr});`);
@@ -189,7 +194,10 @@ export function takeToPlaywright(take) {
       if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).press(${q(st.key)});`);
       else lines.push(`  await page.keyboard.press(${q(st.key)});`);
     } else if (st.k === 'waitnav') {
-      lines.push(`  await page.waitForLoadState('domcontentloaded');`);
+      let pat = null;
+      try { if (st.url) pat = '**' + new URL(st.url).pathname + '*'; } catch {}
+      if (pat) lines.push(`  await page.waitForURL(${q(pat)});`);
+      else lines.push(`  await page.waitForLoadState('domcontentloaded');`);
     }
     i++;
   }
@@ -198,7 +206,7 @@ export function takeToPlaywright(take) {
   return lines.join('\n');
 }
 
-function takeMenu(anchor, row, take) {
+function takeMenu(anchor, take) {
   const items = [];
   if (ctx.openBatch) {
     items.push({ text: 'Grabar lote multi-versión…', run: () => ctx.openBatch(take) });
@@ -339,7 +347,7 @@ function updatePill() {
 
 /* ---------- grabar toma ---------- */
 
-export function startTakeRec() {
+function startTakeRec() {
   if (recT || playT) return;
   const p = ctx.activePane();
   if (!p || !p.url) { toast('Primero abre una página para grabar una toma'); return; }
@@ -401,24 +409,44 @@ export function takeFrameReady(pane, url, ready = true) {
   }
   if (playT && pane === playT.pane && ready) {
     playT.navSeq++;
+    playT.lastNavUrl = url || '';
     if (playT.waitNav) {
       const done = playT.waitNav;
       playT.waitNav = null;
-      done();
+      done(true, playT.lastNavUrl);
     }
   }
 }
 
 /* ---------- reproducir toma (solo o grabando video) ---------- */
 
-function waitForNav(pane, ms = 6000, sinceSeq = null) {
+function sameNavTarget(actual, expected) {
+  if (!expected) return true;
+  try {
+    const a = new URL(actual), b = new URL(expected);
+    return a.origin === b.origin && a.pathname === b.pathname;
+  } catch {
+    return true;
+  }
+}
+
+function waitForNav(ms = 6000, sinceSeq = null, expectUrl = '') {
   return new Promise((resolve) => {
-    if (!playT || playT.cancelled) { resolve(); return; }
-    if (sinceSeq != null && playT.navSeq > sinceSeq) { resolve(); return; }
+    if (!playT || playT.cancelled) { resolve(false); return; }
+    if (sinceSeq != null && playT.navSeq > sinceSeq) {
+      resolve(sameNavTarget(playT.lastNavUrl, expectUrl));
+      return;
+    }
     let settled = false;
-    const finish = () => { if (settled) return; settled = true; clearTimeout(tid); if (playT) playT.waitNav = null; resolve(); };
-    const tid = setTimeout(finish, ms);
-    playT.timers.push({ tid, resolve: finish });
+    const finish = (arrived = false, url = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(tid);
+      if (playT) playT.waitNav = null;
+      resolve(!!arrived && sameNavTarget(url || playT?.lastNavUrl || '', expectUrl));
+    };
+    const tid = setTimeout(() => finish(false), ms);
+    playT.timers.push({ tid, resolve: () => finish(false) });
     playT.waitNav = finish;
   });
 }
@@ -439,12 +467,12 @@ export async function playTake(take, withVideo = false) {
   if (!p) { toast('No hay ningún dispositivo activo'); return; }
   closePopovers();
 
-  const run = { take, pane: p, cancelled: false, timers: [], waitNav: null, navSeq: 0, withVideo, timer: 0, t0: performance.now() };
+  const run = { take, pane: p, cancelled: false, failed: false, timers: [], waitNav: null, navSeq: 0, lastNavUrl: '', withVideo, timer: 0, t0: performance.now() };
   playT = run;
 
   if (withVideo) {
     // Recarga la URL inicial antes de abrir la captura para mantener el gesto del usuario en getDisplayMedia
-    const navWait = resetOnReplay && take.url ? (ctx.reloadUrl(p, take.url), waitForNav(p, 7000)) : Promise.resolve();
+    const navWait = resetOnReplay && take.url ? (ctx.reloadUrl(p, take.url), waitForNav(7000, null, take.url)) : Promise.resolve(true);
     let started = false;
     ctx.startVideoRec(p, {
       onStarted: async () => {
@@ -475,7 +503,7 @@ export async function playTake(take, withVideo = false) {
   updatePill();
   run.timer = setInterval(updatePill, 200);
   if (resetOnReplay && take.url) {
-    const w = waitForNav(p, 7000);
+    const w = waitForNav(7000, null, take.url);
     ctx.reloadUrl(p, take.url);
     await w;
     if (run.cancelled) return;
@@ -502,7 +530,8 @@ async function runSteps(run) {
     const st = steps[i];
     if (st.k === 'waitnav') {
       const w0 = performance.now();
-      await waitForNav(pane, 4500, lastSeq);
+      const matched = await waitForNav(4500, lastSeq, st.url || '');
+      if (!matched) { run.failed = true; return; }
       await sleep(180);
       tShift += performance.now() - w0;
       lastSeq = run.navSeq;
@@ -549,20 +578,20 @@ export function stopTakePlay() {
 // Reproducción controlada por el modo lote: devuelve una promesa que resuelve al terminar o cancelar
 export async function runTakeForBatch(take, pane, { reset = true } = {}) {
   if (recT || playT) return false;
-  const run = { take, pane, cancelled: false, timers: [], waitNav: null, navSeq: 0, withVideo: true, timer: 0, t0: performance.now() };
+  const run = { take, pane, cancelled: false, failed: false, timers: [], waitNav: null, navSeq: 0, lastNavUrl: '', withVideo: true, timer: 0, t0: performance.now() };
   playT = run;
   ctx.onPlayChange(true);
   if (reset && take.url) {
-    const w = waitForNav(pane, 7000);
+    const w = waitForNav(7000, null, take.url);
     ctx.reloadUrl(pane, take.url);
-    await w;
-    if (run.cancelled) return false;
+    const loaded = await w;
+    if (run.cancelled || !loaded) { finishPlay(run, true); return false; }
     await sleep(250);
   }
   run.t0 = performance.now();
   await runSteps(run);
-  if (!run.cancelled) await sleep(450);
-  const ok = !run.cancelled;
+  if (!run.cancelled && !run.failed) await sleep(450);
+  const ok = !run.cancelled && !run.failed;
   finishPlay(run, !ok);
   return ok;
 }

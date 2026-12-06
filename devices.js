@@ -100,7 +100,7 @@ const STATUS = { island: 54, duo: 50, notch: 47, home: 20, punch: 32, tablet: 24
 const CUTOUT_SIDE = { island: 59, duo: 46, notch: 47 };
 
 // Interfaz de tablet (barra de estado fina, barra de Safari arriba): iPad y la pantalla interior del Duo
-export const tabletUi = (d) => d.frame === 'tablet' || d.frame === 'duo-open';
+const tabletUi = (d) => d.frame === 'tablet' || d.frame === 'duo-open';
 
 // Dispositivo efectivo según la postura: cerrado usa la pantalla exterior; abierto o a medio abrir, la interior
 export function withPosture(d, posture) {
@@ -108,7 +108,7 @@ export function withPosture(d, posture) {
   return { ...d, w: d.fold.w, h: d.fold.h, frame: d.fold.frame };
 }
 
-export const isMobile = (d) => d.os === 'ios' || d.os === 'android';
+const isMobile = (d) => d.os === 'ios' || d.os === 'android';
 const hasBars = (d) => isMobile(d) && d.frame !== 'generic';
 
 // Calcula pantalla, barras del sistema y del navegador y el viewport resultante.

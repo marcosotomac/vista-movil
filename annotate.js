@@ -41,7 +41,6 @@ export function setDrawing(on) {
   const bar = $('#drawbar');
   bar.hidden = !on;
   if (on) placeBar();
-  document.body.classList.toggle('drawing', on);
   hooks.onChange(on);
   if (!on) { st.cur = null; schedule(); }
 }
@@ -65,7 +64,7 @@ export function undo() {
   return true;
 }
 
-export function clearAll() {
+function clearAll() {
   st.shapes = [];
   st.cur = null;
   schedule();
@@ -79,15 +78,15 @@ export function placeBar() {
   // bajo su botón, como Marcación en Vista Previa; en presentación (sin barra), arriba al centro
   const present = document.body.classList.contains('present') || !btn.width;
   const w = bar.offsetWidth;
-  const cx = present ? s.left + s.width / 2 : Math.min(innerWidth - 12 - w / 2, btn.left + btn.width / 2);
-  bar.style.left = `${cx}px`;
-  bar.style.top = `${present ? s.top + 12 : btn.bottom + 8}px`;
+  const rawX = present ? s.left + s.width / 2 : btn.left + btn.width / 2;
+  const cx = Math.max(12 + w / 2, Math.min(innerWidth - 12 - w / 2, rawX));
+  const y = present ? Math.max(12, s.top + 12) : btn.bottom + 8;
+  bar.style.transform = `translate3d(${Math.round(cx - w / 2)}px, ${Math.round(y)}px, 0)`;
 }
 
 function reflect() {
   for (const b of $$('#drawbar [data-tool]')) b.classList.toggle('on', b.dataset.tool === st.tool);
   for (const b of $$('#drawbar [data-color]')) b.classList.toggle('on', b.dataset.color === st.color);
-  if (st.cv) st.cv.dataset.tool = st.tool;
 }
 
 /* ---------- lienzo ---------- */
@@ -99,7 +98,6 @@ function mount(host) {
   host.classList.add('annot-host');
   const cv = document.createElement('canvas');
   cv.className = st.on ? 'annot on' : 'annot';
-  cv.dataset.tool = st.tool;
   host.append(cv);
   st.cv = cv;
   st.ctx = cv.getContext('2d');
@@ -116,6 +114,7 @@ function unmount() {
   st.cv?.remove(); st.cv = null; st.ctx = null;
   st.host?.classList.remove('annot-host');
   st.host = null;
+  st.w = 0; st.h = 0; st.k = 1;
 }
 
 function size() {

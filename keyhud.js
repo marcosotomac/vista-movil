@@ -1,7 +1,7 @@
 // Teclas en pantalla para el video: agrupa lo que se escribe en una sola línea
 // («hola mundo ⏎», «⌘C», «⌫ ×3») y se desvanece tras una pausa.
 export const KEY_HOLD = 1500;   // ms visibles desde la última tecla
-export const KEY_FADE = 280;    // ms de desvanecido
+const KEY_FADE = 280;    // ms de desvanecido
 const MAX = 30;                 // caracteres visibles; lo más antiguo se recorta con «…»
 
 export function createKeyHud(onChange) {

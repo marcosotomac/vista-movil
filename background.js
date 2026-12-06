@@ -63,6 +63,8 @@ function setRules(tabId, ua, os, lang) {
       ? [
           { header: 'sec-ch-ua-mobile', operation: 'set', value: ua.includes('Mobile') ? '?1' : '?0' },
           { header: 'sec-ch-ua-platform', operation: 'set', value: os === 'windows' ? '"Windows"' : '"Android"' },
+          ...['sec-ch-ua-platform-version', 'sec-ch-ua-full-version-list', 'sec-ch-ua-model', 'sec-ch-ua-arch', 'sec-ch-ua-bitness']
+            .map((header) => ({ header, operation: 'remove' })),
         ]
       : ['sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'sec-ch-ua-platform-version', 'sec-ch-ua-full-version-list', 'sec-ch-ua-model', 'sec-ch-ua-arch', 'sec-ch-ua-bitness']
           .map((header) => ({ header, operation: 'remove' }));
@@ -109,14 +111,13 @@ function clearRules(tabId) {
 
 async function onSimTabGone(tabId) {
   await clearRules(tabId);
-  const ctx = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
-  const alive = ctx.some((c) => c.tabId !== tabId && c.documentUrl?.startsWith(SIM));
-  if (!alive) {
-    await serial(async () => {
-      const found = await chrome.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID] });
-      if (found.length) await chrome.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] });
-    });
-  }
+  await serial(async () => {
+    const ctx = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
+    const alive = ctx.some((c) => c.tabId !== tabId && c.documentUrl?.startsWith(SIM));
+    if (alive) return;
+    const found = await chrome.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID] });
+    if (found.length) await chrome.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] });
+  });
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => { onSimTabGone(tabId); });
