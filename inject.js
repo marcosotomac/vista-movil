@@ -1284,6 +1284,12 @@
     drawXray();
     send({ t: 'xray-stats', stats });
   };
+  let xrayMo = null, xrayMoTid = 0;
+  const scheduleXrayScan = () => {
+    if (!xrayOn) return;
+    clearTimeout(xrayMoTid);
+    xrayMoTid = setTimeout(() => { xrayMoTid = 0; if (xrayOn) scanXray(); }, 420);
+  };
   const setXray = (cfg) => {
     xrayCfg = { touch: !!cfg?.touch, overflow: !!cfg?.overflow, contrast: !!cfg?.contrast, thumb: !!cfg?.thumb };
     const want = xrayCfg.touch || xrayCfg.overflow || xrayCfg.contrast || xrayCfg.thumb;
@@ -1292,6 +1298,8 @@
         xrayOn = false;
         removeEventListener('scroll', queueXrayDraw, { capture: true });
         removeEventListener('resize', scanXray);
+        clearTimeout(xrayMoTid); xrayMoTid = 0;
+        xrayMo?.disconnect(); xrayMo = null;
         xrayHost?.remove();
         xrayHost = xrayRoot = null;
         xrayItems = [];
@@ -1304,6 +1312,18 @@
       xrayOn = true;
       addEventListener('scroll', queueXrayDraw, { capture: true, passive: true });
       addEventListener('resize', scanXray, { passive: true });
+      const rootNode = document.documentElement;
+      if (rootNode && typeof MutationObserver !== 'undefined') {
+        xrayMo = new MutationObserver((muts) => {
+          for (const m of muts) {
+            const t = m.target?.nodeType === 1 ? m.target : m.target?.parentElement;
+            if (t?.id === '__vm-xray-host' || t?.id === '__vm-insp-host') continue;
+            scheduleXrayScan();
+            return;
+          }
+        });
+        xrayMo.observe(rootNode, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+      }
     }
     scanXray();
   };

@@ -34,6 +34,9 @@
     <symbol id="i-xray" viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="10" cy="10" r="2.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3.5v2M10 14.5v2M3.5 10h2M14.5 10h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
     <symbol id="i-ruler" viewBox="0 0 20 20"><path d="M4.2 13.2 13.2 4.2a1.2 1.2 0 0 1 1.7 0l.9.9a1.2 1.2 0 0 1 0 1.7l-9 9a1.2 1.2 0 0 1-1.7 0l-.9-.9a1.2 1.2 0 0 1 0-1.7zM11.2 6.2l1.6 1.6M8.8 8.6l1.3 1.3M6.4 11l1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-search" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m13 13 3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-zoom" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m13 13 3.6 3.6M9 6.7v4.6M6.7 9h4.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-split" viewBox="0 0 20 20"><rect x="3.5" y="4.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v14M7.2 10H5.5M14.5 10h-1.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 20 20"><path d="M10 3.4a4.5 4.5 0 0 0-4.5 4.5v2.9L4 13.3h12l-1.5-2.5V7.9A4.5 4.5 0 0 0 10 3.4zM8.3 15.2a1.8 1.8 0 0 0 3.4 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-pin" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9.2 7.5 10.4 6.5v7M8.8 13.5h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-rect" viewBox="0 0 20 20"><rect x="3.5" y="5" width="13" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="i-blur" viewBox="0 0 20 20"><rect x="3.5" y="5" width="13" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/><circle cx="7.5" cy="10" r="1.2" fill="currentColor"/><circle cx="10" cy="10" r="1.2" fill="currentColor" opacity=".6"/><circle cx="12.5" cy="10" r="1.2" fill="currentColor" opacity=".35"/></symbol>
@@ -61,49 +64,49 @@
 
 <header class="toolbar">
   <div class="group">
-    <button class="ib" id="back" title="Atrás"><svg><use href="#i-back"/></svg></button>
-    <button class="ib" id="fwd" title="Adelante"><svg><use href="#i-fwd"/></svg></button>
-    <button class="ib" id="reload" title="Recargar (⌘R)"><svg><use href="#i-reload"/></svg></button>
+    <button class="ib" id="back" title="Atrás" aria-label="Atrás"><svg><use href="#i-back"/></svg></button>
+    <button class="ib" id="fwd" title="Adelante" aria-label="Adelante"><svg><use href="#i-fwd"/></svg></button>
+    <button class="ib" id="reload" title="Recargar (⌘R)" aria-label="Recargar"><svg><use href="#i-reload"/></svg></button>
   </div>
   <form class="urlbar" id="urlform" autocomplete="off">
-    <input id="url" list="recent" placeholder="Escribe una dirección o busca" spellcheck="false" autocapitalize="off">
+    <input id="url" list="recent" placeholder="Escribe una dirección o busca" aria-label="Dirección URL" spellcheck="false" autocapitalize="off">
     <datalist id="recent"></datalist>
-    <button class="ib sm" id="opentab" type="button" title="Abrir en una pestaña normal"><svg><use href="#i-out"/></svg></button>
+    <button class="ib sm" id="opentab" type="button" title="Abrir en una pestaña normal" aria-label="Abrir en pestaña normal"><svg><use href="#i-out"/></svg></button>
   </form>
   <div class="group">
-    <button class="ib" id="add" title="Agregar dispositivo"><svg><use href="#i-plus"/></svg></button>
-    <button class="ib" id="presets" title="Combinaciones de dispositivos"><svg><use href="#i-grid"/></svg></button>
-    <select id="zoom" title="Zoom">
+    <button class="ib" id="add" title="Agregar dispositivo" aria-label="Agregar dispositivo"><svg><use href="#i-plus"/></svg></button>
+    <button class="ib" id="presets" title="Combinaciones de dispositivos" aria-label="Combinaciones de dispositivos"><svg><use href="#i-grid"/></svg></button>
+    <select id="zoom" title="Zoom" aria-label="Zoom">
       <option value="fit">Ajustar</option>
       <option value="100">100 %</option>
       <option value="75">75 %</option>
       <option value="50">50 %</option>
       <option value="33">33 %</option>
     </select>
-    <button class="ib" id="shotall" title="Capturar todos los dispositivos"><svg><use href="#i-camera"/></svg></button>
-    <button class="ib" id="recbtn" title="Grabar video"><svg><use href="#i-record"/></svg></button>
+    <button class="ib" id="shotall" title="Capturar todos los dispositivos" aria-label="Capturar dispositivos"><svg><use href="#i-camera"/></svg></button>
+    <button class="ib" id="recbtn" title="Grabar video" aria-label="Grabar video"><svg><use href="#i-record"/></svg></button>
     <div class="rec-pill" id="recpill" hidden>
       <i class="dot"></i><span class="t">0:00</span>
-      <button class="rp" id="recmark" title="Marcar momento (M)"><svg><use href="#i-bookmark"/></svg></button>
-      <button class="rp" id="recpause" title="Pausar"><svg><use href="#i-pause"/></svg></button>
-      <button class="rp" id="recstop" title="Detener y guardar (V)"><svg><use href="#i-stop"/></svg></button>
+      <button class="rp" id="recmark" title="Marcar momento (M)" aria-label="Marcar momento"><svg><use href="#i-bookmark"/></svg></button>
+      <button class="rp" id="recpause" title="Pausar" aria-label="Pausar grabación"><svg><use href="#i-pause"/></svg></button>
+      <button class="rp" id="recstop" title="Detener y guardar (V)" aria-label="Detener grabación"><svg><use href="#i-stop"/></svg></button>
     </div>
-    <button class="ib" id="takesbtn" title="Tomas repetibles (T)"><svg><use href="#i-repeat"/></svg></button>
+    <button class="ib" id="takesbtn" title="Tomas repetibles (T)" aria-label="Tomas repetibles"><svg><use href="#i-repeat"/></svg></button>
     <div class="rec-pill take-pill" id="takepill" hidden>
       <i class="dot"></i><span class="lbl">Toma</span><span class="t">0:00</span>
-      <button class="rp" id="takestop" title="Detener (T)"><svg><use href="#i-stop"/></svg></button>
+      <button class="rp" id="takestop" title="Detener (T)" aria-label="Detener toma"><svg><use href="#i-stop"/></svg></button>
     </div>
     <div class="rec-pill batch-pill" id="batchpill" hidden>
       <i class="dot"></i><span class="lbl">Lote</span><span class="t">1/1</span>
-      <button class="rp" id="batchstop" title="Detener lote"><svg><use href="#i-stop"/></svg></button>
+      <button class="rp" id="batchstop" title="Detener lote" aria-label="Detener lote"><svg><use href="#i-stop"/></svg></button>
     </div>
-    <button class="ib" id="drawbtn" title="Dibujar sobre la pantalla (A)"><svg><use href="#i-pen"/></svg></button>
-    <button class="ib" id="privbtn" title="Modo privacidad: censurar datos (B)"><svg><use href="#i-eyeoff"/></svg></button>
-    <button class="ib" id="xraybtn" title="Rayos X de UX móvil (X)"><svg><use href="#i-xray"/></svg></button>
-    <button class="ib" id="inspectbtn" title="Inspector de medidas y tipografía (I)"><svg><use href="#i-ruler"/></svg></button>
-    <button class="ib" id="presentbtn" title="Modo presentación (P)"><svg><use href="#i-present"/></svg></button>
-    <button class="ib" id="cmdkbtn" title="Paleta de comandos (⌘K)"><svg><use href="#i-search"/></svg></button>
-    <button class="ib" id="settingsbtn" title="Ajustes"><svg><use href="#i-sliders"/></svg></button>
+    <button class="ib" id="drawbtn" title="Dibujar sobre la pantalla (A)" aria-label="Dibujar sobre la pantalla" aria-pressed="false"><svg><use href="#i-pen"/></svg></button>
+    <button class="ib" id="privbtn" title="Modo privacidad: censurar datos (B)" aria-label="Modo privacidad" aria-pressed="false"><svg><use href="#i-eyeoff"/></svg></button>
+    <button class="ib" id="xraybtn" title="Rayos X de UX móvil (X)" aria-label="Rayos X de UX móvil"><svg><use href="#i-xray"/></svg></button>
+    <button class="ib" id="inspectbtn" title="Inspector de medidas y tipografía (I)" aria-label="Inspector de medidas" aria-pressed="false"><svg><use href="#i-ruler"/></svg></button>
+    <button class="ib" id="presentbtn" title="Modo presentación (P)" aria-label="Modo presentación" aria-pressed="false"><svg><use href="#i-present"/></svg></button>
+    <button class="ib" id="cmdkbtn" title="Paleta de comandos (⌘K)" aria-label="Paleta de comandos"><svg><use href="#i-search"/></svg></button>
+    <button class="ib" id="settingsbtn" title="Ajustes" aria-label="Ajustes"><svg><use href="#i-sliders"/></svg></button>
   </div>
 </header>
 
@@ -193,6 +196,9 @@
       <label class="row"><span>Toque con el mouse</span><input type="checkbox" class="switch" data-key="touch"></label>
       <label class="row"><span>Teclado en pantalla</span><input type="checkbox" class="switch" data-key="keyboard"></label>
       <label class="row"><span>Ocultar barras de scroll</span><input type="checkbox" class="switch" data-key="hideScrollbars"></label>
+    </div>
+    <div class="sec">
+      <div class="row"><span>Notificación push simulada</span><button type="button" class="rd-btn" id="openpush">Simular…</button></div>
     </div>
     <div class="sec">
       <label class="row"><span>Idioma</span>
@@ -288,6 +294,7 @@
       <div><kbd>P</kbd> Presentación</div>
       <div><kbd>0</kbd> Ajustar zoom</div>
       <div><kbd>N</kbd> Nuevo dispositivo</div>
+      <div><kbd>⇧N</kbd> Push simulada</div>
       <div><kbd>Esc</kbd> Cerrar / salir</div>
     </div>
     <p class="hint pad">Arrastra dentro del teléfono para desplazarte como con el dedo; al soltar con impulso sigue deslizándose.</p>
@@ -306,10 +313,10 @@
     <div class="ov-head"><img alt=""><div><div class="ov-name"></div><div class="ov-size"></div></div><button class="lnk" data-a="pick">Cambiar</button></div>
     <div class="sec">
       <label class="row"><span>Opacidad</span><span class="range"><input type="range" min="5" max="100" data-o="opacity"><output></output></span></label>
-      <div class="row"><span>Modo</span><div class="seg small" data-o="blend"><button data-v="normal">Superponer</button><button data-v="difference">Diferencia</button></div></div>
+      <div class="row"><span>Modo</span><div class="seg small" data-o="blend"><button data-v="normal">Superponer</button><button data-v="difference">Diferencia</button><button data-v="curtain">Cortina</button></div></div>
       <div class="row"><span>Alinear con</span><div class="seg small" data-o="align"><button data-v="screen">Pantalla</button><button data-v="page">Página</button></div></div>
       <label class="row"><span>Seguir el scroll</span><input type="checkbox" class="switch" data-o="follow"></label>
-      <p class="hint">En Diferencia, lo que coincide se ve negro y cada píxel distinto resalta.</p>
+      <p class="hint">En Cortina, arrastra el divisor para comparar antes y después. En Diferencia resalta cada píxel distinto.</p>
     </div>
     <div class="sec ov-actions"><button data-a="toggle">Ocultar</button><button data-a="remove" class="danger">Quitar</button></div>
   </div>
@@ -359,6 +366,26 @@
   <button class="pb-btn" data-a="undo" title="Deshacer último (⌘Z)" disabled>Deshacer</button>
   <button class="pb-btn danger" data-a="clear" hidden>Limpiar</button>
   <button class="db-done" data-a="done">Listo</button>
+</div>
+<div class="popover" id="pushpop" hidden>
+  <form id="pushform">
+    <div class="sec">
+      <div class="sec-title">Notificación Push simulada</div>
+      <div class="bm-chips ps-presets"></div>
+    </div>
+    <div class="sec ps-fields">
+      <label class="ps-fld"><span>App</span><input id="push-app" type="text" maxlength="28" autocomplete="off"></label>
+      <label class="ps-fld"><span>Título</span><input id="push-title" type="text" maxlength="56" autocomplete="off"></label>
+      <label class="ps-fld"><span>Mensaje</span><input id="push-body" type="text" maxlength="120" autocomplete="off"></label>
+      <div class="row"><span>Cuándo</span>
+        <div class="seg small" data-pdelay>
+          <button type="button" data-v="0" class="on">Ahora</button>
+          <button type="button" data-v="3">En 3 s</button>
+        </div>
+      </div>
+    </div>
+    <div class="sec"><button type="submit" class="rd-btn primary ps-go" id="pushsend">Enviar notificación</button></div>
+  </form>
 </div>
 <div class="popover" id="xray" hidden>
   <div class="xr-head">
@@ -432,7 +459,10 @@
         <button class="ss-tb" data-stool="pin" title="Pines numerados (① ② ③)"><svg><use href="#i-pin"/></svg></button>
         <button class="ss-tb" data-stool="arrow" title="Flecha"><svg><use href="#i-arrow"/></svg></button>
         <button class="ss-tb" data-stool="rect" title="Marco resaltado"><svg><use href="#i-rect"/></svg></button>
-        <button class="ss-tb" data-stool="blur" title="Censurar zona"><svg><use href="#i-blur"/></svg></button>
+        <button class="ss-tb" data-stool="blur" title="Censurar zona" aria-label="Censurar zona"><svg><use href="#i-blur"/></svg></button>
+        <i class="db-sep"></i>
+        <button class="ss-tb" data-a="compare" title="Comparar Antes / Después" aria-label="Comparar Antes y Después"><svg><use href="#i-split"/></svg></button>
+        <input type="file" id="shotcmpfile" accept="image/*" hidden>
         <i class="db-sep"></i>
         <div class="ss-cols">
           <button data-scol="#ff3b30" title="Rojo" style="--c:#ff3b30"></button>
@@ -507,7 +537,7 @@
 </div>
 
 <div id="recdone" role="dialog" aria-modal="true" aria-label="Editor de grabación" hidden>
-  <div class="rd-preview" title="Arrastra el video a Finder o a otra app"><video playsinline preload="auto" draggable="true"></video></div>
+  <div class="rd-preview" title="Arrastra el video a Finder o a otra app"><div class="rd-stage"><video playsinline preload="auto" draggable="true"></video><i class="rd-zdot" hidden></i></div></div>
   <div class="rd-trim">
     <canvas class="rd-strip"></canvas>
     <i class="rd-dim l"></i><i class="rd-dim r"></i>
@@ -516,9 +546,10 @@
     <i class="rd-head"></i>
   </div>
   <div class="rd-bar">
-    <button class="rd-play" title="Reproducir (espacio)"><svg><use href="#i-pause"/></svg></button>
-    <button class="rd-tool" data-a="cut" title="Cortar un tramo (C) · entre marcadores si los hay"><svg><use href="#i-scissors"/></svg></button>
-    <button class="rd-tool" data-a="speed" title="Acelerar 4× las pausas sin actividad" hidden><svg><use href="#i-ff"/></svg></button>
+    <button class="rd-play" title="Reproducir (espacio)" aria-label="Reproducir o pausar"><svg><use href="#i-pause"/></svg></button>
+    <button class="rd-tool" data-a="cut" title="Cortar un tramo (C) · entre marcadores si los hay" aria-label="Cortar tramo"><svg><use href="#i-scissors"/></svg></button>
+    <button class="rd-tool" data-a="zoom" title="Añadir tramo de zoom suave (Z)" aria-label="Añadir zoom suave"><svg><use href="#i-zoom"/></svg></button>
+    <button class="rd-tool" data-a="speed" title="Acelerar 4× las pausas sin actividad" aria-label="Acelerar pausas" hidden><svg><use href="#i-ff"/></svg></button>
     <span class="rd-time"></span>
     <span class="rd-sp"></span>
     <button class="rd-btn" data-a="discard">Descartar</button>
