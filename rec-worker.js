@@ -9,6 +9,7 @@ let bg = '#e8e8eb';
 let bgImg = null;            // fondo pintado (degradado o imagen) al tamaño del lienzo
 let blurBg = false;          // fondo = el propio contenido desenfocado (solo pantalla)
 let zoomLevel = 1.5;
+let tiltLevel = 0;           // 0 = plano, 1 = suave, 2 = dinámica
 let margin = 0.9;           // cuánto del lienzo ocupa el dispositivo en los formatos fijos
 let canvas = null, ctx = null;
 let writer = null;
@@ -26,12 +27,17 @@ const KEY_HOLD = 1500, KEY_FADE = 280, KEY_IN = 110;
 const keys = { text: '', at: 0, born: 0 };
 const FONT = 'system-ui, -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif';
 
-// cámara virtual: centro (cx, cy) y zoom z, con resortes críticamente amortiguados
-const C = { z: 1, cx: 0, cy: 0, vz: 0, vcx: 0, vcy: 0, tz: 1, tcx: 0, tcy: 0 };
+// cámara virtual: centro (cx, cy), zoom z e inclinación 3D (rx, ry) con resortes críticamente amortiguados
+const C = { z: 1, cx: 0, cy: 0, vz: 0, vcx: 0, vcy: 0, tz: 1, tcx: 0, tcy: 0, rx: 0, ry: 0, vrx: 0, vry: 0, trx: 0, try: 0 };
 let pressed = false;
 let lastAct = 0;
 const HOLD = 1900;          // ms sin actividad antes de volver a la vista completa
-const W_ZOOM = 6.5, W_PAN = 6;
+const W_ZOOM = 6.5, W_PAN = 6, W_TILT = 5.2;
+const TILT_MAX = [
+  { yaw: 0, pitch: 0, rest: 0 },
+  { yaw: 0.13, pitch: 0.08, rest: 0.055 },   // ~7.5° / 4.5°, reposo sutil ~3.2°
+  { yaw: 0.22, pitch: 0.14, rest: 0.095 },   // ~12.5° / 8°, reposo ~5.4°
+];
 
 // Región de la captura que se dibuja, en píxeles del frame
 function srcRect() {
@@ -70,9 +76,22 @@ function toCanvas(nx, ny) {
 }
 
 function focus(m) {
-  if (!src || !canvas || zoomLevel <= 1) return;
-  const [x, y] = toCanvas(m.x, m.y);
+  if (!src || !canvas) return;
   const now = performance.now();
+  if (tiltLevel > 0) {
+    const t = TILT_MAX[tiltLevel] || TILT_MAX[1];
+    // inclinación reactiva al cursor/toque: suave y natural hacia donde ocurre la acción
+    const nx = Math.max(-1, Math.min(1, (m.x - 0.5) * 2));
+    const ny = Math.max(-1, Math.min(1, (m.y - 0.5) * 2));
+    // al hacer zoom cercano se endereza ligeramente para mantener máxima nitidez de lectura
+    const damp = C.tz > 1.1 ? 0.65 : 1;
+    C.try = nx * t.yaw * damp;
+    C.trx = -ny * t.pitch * damp;
+    lastAct = now;
+    dirty = true;
+  }
+  if (zoomLevel <= 1) return;
+  const [x, y] = toCanvas(m.x, m.y);
   if (m.phase === 'down') {
     pressed = true;
     lastAct = now;
@@ -105,16 +124,27 @@ function step(now) {
   const dt = Math.min(1 / 30, lastT ? (now - lastT) / 1000 : 1 / 60);
   lastT = now;
   if (!pressed && C.tz > 1 && now - lastAct > HOLD) { C.tz = 1; C.tcx = W / 2; C.tcy = H / 2; }
-  const before = C.z + C.cx + C.cy;
+  if (tiltLevel > 0 && !pressed && now - lastAct > HOLD) {
+    const t = TILT_MAX[tiltLevel] || TILT_MAX[1];
+    C.try = t.rest;
+    C.trx = t.rest * 0.28;
+  }
+  const before = C.z + C.cx + C.cy + C.rx + C.ry;
   [C.z, C.vz] = spring(C.z, C.vz, C.tz, W_ZOOM, dt);
   [C.cx, C.vcx] = spring(C.cx, C.vcx, C.tcx, W_PAN, dt);
   [C.cy, C.vcy] = spring(C.cy, C.vcy, C.tcy, W_PAN, dt);
+  if (tiltLevel > 0) {
+    [C.rx, C.vrx] = spring(C.rx, C.vrx, C.trx, W_TILT, dt);
+    [C.ry, C.vry] = spring(C.ry, C.vry, C.try, W_TILT, dt);
+    if (Math.abs(C.rx - C.trx) < 0.0002 && Math.abs(C.vrx) < 0.0005) { C.rx = C.trx; C.vrx = 0; }
+    if (Math.abs(C.ry - C.try) < 0.0002 && Math.abs(C.vry) < 0.0005) { C.ry = C.try; C.vry = 0; }
+  }
   if (Math.abs(C.z - C.tz) < 0.0005 && Math.abs(C.vz) < 0.001) { C.z = C.tz; C.vz = 0; }
   if (Math.abs(C.cx - C.tcx) < 0.05 && Math.abs(C.vcx) < 0.05) { C.cx = C.tcx; C.vcx = 0; }
   if (Math.abs(C.cy - C.tcy) < 0.05 && Math.abs(C.vcy) < 0.05) { C.cy = C.tcy; C.vcy = 0; }
   C.z = Math.max(1, C.z);
   [C.cx, C.cy] = clampView(C.z, C.cx, C.cy);
-  if (C.z + C.cx + C.cy !== before) dirty = true;
+  if (C.z + C.cx + C.cy + C.rx + C.ry !== before) dirty = true;
 }
 
 // «Solo pantalla»: fondo, sombra y esquinas en una máscara pintada una vez. Cada frame es
@@ -206,12 +236,163 @@ function haloFor(D) {
   return halo;
 }
 
+/* ---------- perspectiva 3D por GPU (WebGL2): proyección real, esquinas AA y sombra suave ---------- */
+let gl3d = null;
+function ensure3d() {
+  if (gl3d !== null) return gl3d;
+  try {
+    const cv = new OffscreenCanvas(W, H);
+    const gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
+    if (!gl) { gl3d = false; return false; }
+    const vs = `#version 300 es
+      in vec2 a_pos;
+      uniform vec2 u_res;
+      uniform vec2 u_size;
+      uniform vec2 u_pad;
+      uniform vec2 u_shift;
+      uniform vec2 u_rot;
+      uniform float u_dist;
+      out vec2 v_uv;
+      out vec2 v_local;
+      void main() {
+        vec2 halfS = u_size * 0.5 + u_pad;
+        vec2 p = a_pos * halfS;
+        v_local = p;
+        v_uv = a_pos * 0.5 + 0.5;
+        float cy = cos(u_rot.y), sy = sin(u_rot.y);
+        float cx = cos(u_rot.x), sx = sin(u_rot.x);
+        float x1 = p.x * cy;
+        float z1 = -p.x * sy;
+        float y2 = p.y * cx - z1 * sx;
+        float z2 = p.y * sx + z1 * cx;
+        float w = u_dist - z2;
+        vec2 clip = vec2((x1 + u_shift.x) * u_dist / (u_res.x * 0.5), -(y2 + u_shift.y) * u_dist / (u_res.y * 0.5));
+        gl_Position = vec4(clip, 0.0, w);
+      }`;
+    const fs = `#version 300 es
+      precision highp float;
+      in vec2 v_uv;
+      in vec2 v_local;
+      uniform sampler2D u_tex;
+      uniform vec4 u_crop;
+      uniform vec2 u_size;
+      uniform float u_rad;
+      uniform vec2 u_rot;
+      uniform int u_mode; // 0 = sombra, 1 = dispositivo
+      out vec4 outCol;
+      float sdRoundBox(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + r;
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+      }
+      void main() {
+        float d = sdRoundBox(v_local, u_size * 0.5, u_rad);
+        if (u_mode == 0) {
+          float blur = max(12.0, u_size.x * 0.11);
+          float a = exp(-max(0.0, d) / (blur * 0.42)) * 0.36;
+          if (d > blur * 2.2) discard;
+          outCol = vec4(0.0, 0.0, 0.0, a);
+          return;
+        }
+        float aa = max(0.75, fwidth(d));
+        float mask = 1.0 - smoothstep(-aa, aa, d);
+        if (mask <= 0.001) discard;
+        vec2 uv = u_crop.xy + v_uv * u_crop.zw;
+        vec3 col = texture(u_tex, uv).rgb;
+        // brillo direccional sutil que acompaña la inclinación 3D
+        float light = clamp(dot(v_uv - 0.5, vec2(sin(u_rot.y), -sin(u_rot.x))) * 1.4, -0.5, 0.5);
+        col += max(0.0, light) * 0.055;
+        // borde sutil de cristal
+        float rim = smoothstep(-aa * 2.5, 0.0, d) * mask;
+        col = mix(col, col + vec3(0.08), rim * 0.5);
+        outCol = vec4(col * mask, mask);
+      }`;
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const u = {};
+    for (const k of ['u_res', 'u_size', 'u_pad', 'u_shift', 'u_rot', 'u_dist', 'u_crop', 'u_rad', 'u_mode']) {
+      u[k] = gl.getUniformLocation(prog, k);
+    }
+    gl3d = { cv, gl, prog, tex, u };
+  } catch {
+    gl3d = false;
+  }
+  return gl3d;
+}
+
+function draw3d(r) {
+  const g = ensure3d();
+  if (!g) { drawOverPlate(r); return; }
+  const q = srcRect();
+  // 1) fondo plano o desenfocado debajo del dispositivo 3D
+  if (blurBg && round) drawBlurBg(q);
+  else if (bgImg) smooth('low', () => ctx.drawImage(bgImg, 0, 0, W, H));
+  else { ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); }
+
+  const { gl, prog, tex, u, cv } = g;
+  gl.viewport(0, 0, W, H);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(prog);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+
+  const fw = src.displayWidth, fh = src.displayHeight;
+  const rad = r.w * (round || 0.04);
+  const dist = Math.max(W, H) * 2.15;
+  gl.uniform2f(u.u_res, W, H);
+  gl.uniform2f(u.u_size, r.w, r.h);
+  gl.uniform2f(u.u_rot, C.rx, C.ry);
+  gl.uniform1f(u.u_dist, dist);
+  gl.uniform4f(u.u_crop, q.sx / fw, q.sy / fh, q.sw / fw, q.sh / fh);
+  gl.uniform1f(u.u_rad, rad);
+
+  // pasada 1: sombra dinámica proyectada en sentido opuesto a la inclinación
+  const pad = r.w * 0.26;
+  gl.uniform1i(u.u_mode, 0);
+  gl.uniform2f(u.u_pad, pad, pad);
+  gl.uniform2f(u.u_shift, -Math.sin(C.ry) * r.w * 0.16, r.w * 0.045 + Math.sin(C.rx) * r.w * 0.12);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // pasada 2: dispositivo en perspectiva 3D
+  gl.uniform1i(u.u_mode, 1);
+  gl.uniform2f(u.u_pad, 0, 0);
+  gl.uniform2f(u.u_shift, 0, 0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  ctx.drawImage(cv, 0, 0);
+}
+
 function draw(now) {
   const r = layout();
   const z = C.z;
   // todo bajo la cámara virtual: con zoom, el fondo se acerca junto con el dispositivo
   ctx.setTransform(z, 0, 0, z, W / 2 - C.cx * z, H / 2 - C.cy * z);
-  if (blurBg && round) drawOverBlur(r);
+  if (tiltLevel > 0) draw3d(r);
+  else if (blurBg && round) drawOverBlur(r);
   else drawOverPlate(r);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (bubble.on && cam) drawBubble();
@@ -352,6 +533,12 @@ onmessage = (e) => {
     bgImg = m.bgImg || null;
     blurBg = !!m.blur;
     zoomLevel = m.zoom || 1;
+    tiltLevel = m.tilt || 0;
+    if (tiltLevel > 0) {
+      const t = TILT_MAX[tiltLevel] || TILT_MAX[1];
+      C.ry = C.try = t.rest;
+      C.rx = C.trx = t.rest * 0.28;
+    }
     margin = m.margin || margin;
     if (m.bubble) bubble = { ...bubble, ...m.bubble };
     writer = m.out.getWriter();
