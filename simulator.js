@@ -2,7 +2,11 @@ import { DEVICES, ALIASES, PRESETS, GEO, FRAMES, byId, bezelFor, layout, chromeM
 import { $, $$, el, debounce, nextFrame, wait, toast, openPopover, closePopovers, showMenu } from './ui.js';
 import { attachConsole, addLog, logNav, initConsole } from './console-panel.js';
 import { initOverlay, attachOverlay, overlayScroll, overlayRelayout, overlayFrameReady, toggleOverlay } from './overlay.js';
-import { parseFmp4, writeMp4, durationOf, videoTrackOf, decoderConfig, videoSamples } from './mp4.js';
+import { createKeyHud, KEY_HOLD } from './keyhud.js';
+import { initAnnotate, setDrawing, toggleDrawing, isDrawing, rehost, undo as undoDrawing, placeBar } from './annotate.js';
+import { BG_PRESETS, presetCss, getBgImage, setBgImage, renderBackground } from './recbg.js';
+import { parseFmp4, writeMp4, originOf, durationOf, videoTrackOf, decoderConfig, videoSamples } from './mp4.js';
+import { SPEED, detectIdle, segmentsOf, outDuration, needsRender, cutAround, addCut } from './timeline.js';
 
 const ext = typeof chrome !== 'undefined' && !!chrome.runtime?.id;
 const MAJOR = chromeMajor();
@@ -805,6 +809,9 @@ addEventListener('message', (e) => {
       break;
     case 'kb': if (m.show) showKb(p, m); else hideKb(p); break;
     case 'log': addLog(p, m); break;
+    case 'act': logAct(); break;
+    case 'mark': addRecMark(); break;
+    case 'kd': logAct(); if (rec?.worker && rec.opts.keys && (rec.spec.kind === 'all' || p === rec.spec.pane)) keyHud.push(m.kind, m.k); break;
     case 'sy': overlayScroll(p, m); break;
     case 'scroll':
       if (S.syncScroll) for (const q of panes) if (q !== p) q.iframe.contentWindow?.postMessage({ __vm: 1, t: 'scroll', x: m.x, y: m.y }, '*');
@@ -972,7 +979,7 @@ function setPointerTracking() {
 }
 
 function moveDot(p, x, y, down) {
-  if (rec) feedFocus(p, x, y, down);
+  if (rec) { feedFocus(p, x, y, down); logAct(); }
   p.tdot.style.transform = `translate3d(${x}px,${y}px,0)`;
   p.tdot.classList.add('show');
   p.tdot.classList.toggle('down', down);
@@ -988,7 +995,16 @@ function screenPointer(p, e) {
 
 /* Opciones de grabación: qué se graba, formato del lienzo, zoom automático, micrófono y cámara */
 const FORMATS = { original: null, '9:16': [1080, 1920], '1:1': [1440, 1440], '16:9': [1920, 1080] };
-const REC_DEFAULTS = { kind: 'device', format: 'original', zoom: '1.5', mic: false, cam: false };
+const REC_DEFAULTS = { kind: 'device', format: 'original', zoom: '1.5', mic: false, cam: false, keys: false, bg: 'auto' };
+let bgThumb = null; // URL de la imagen de fondo guardada (o null)
+
+// Fondo que de verdad se usa: sin formato fijo no hay margen; el desenfoque necesita «Solo pantalla»
+function effectiveBg(o, kind) {
+  if (!FORMATS[o.format]) return 'auto';
+  if (o.bg === 'blur') return kind === 'screen' ? 'blur' : 'auto';
+  if (o.bg === 'image') return bgThumb ? 'image' : 'auto';
+  return BG_PRESETS[o.bg] ? o.bg : 'auto';
+}
 const recOpts = () => ({ ...REC_DEFAULTS, ...(S.rec || {}) });
 const canCompose = 'MediaStreamTrackProcessor' in window && 'MediaStreamTrackGenerator' in window;
 
@@ -1008,6 +1024,18 @@ function reflectRecSetup() {
   $('#recsetup [data-v="all"]').disabled = panes.length < 2;
   $('#recsetup [data-rk="mic"]').checked = o.mic;
   $('#recsetup [data-rk="cam"]').checked = o.cam;
+  $('#recsetup [data-rk="keys"]').checked = o.keys;
+  const kind = o.kind === 'all' && panes.length < 2 ? 'device' : o.kind;
+  const eff = effectiveBg(o, kind);
+  $('#recsetup .recbg').classList.toggle('off', !FORMATS[o.format]);
+  for (const b of $$('#recsetup .bgsw button')) {
+    const v = b.dataset.v;
+    if (BG_PRESETS[v]) b.style.setProperty('--sw', presetCss(v));
+    else if (v === 'auto') b.style.setProperty('--sw', S.bg || opaqueBg(stage));
+    else if (v === 'image') { b.classList.toggle('has', !!bgThumb); b.style.setProperty('--sw', bgThumb ? `url("${bgThumb}")` : ''); }
+    b.disabled = v === 'blur' && kind !== 'screen';
+    b.classList.toggle('on', v === eff);
+  }
   const f = FORMATS[o.format];
   $('#recres').textContent = f ? `${f[0]} × ${f[1]} · 60 fps · centrado sobre tu fondo` : 'Tamaño real de la captura · 60 fps';
 }
@@ -1021,9 +1049,32 @@ function initRecSetup() {
     save();
     reflectRecSetup();
   });
-  for (const k of ['mic', 'cam']) {
+  for (const k of ['mic', 'cam', 'keys']) {
     $(`[data-rk="${k}"]`, pop).addEventListener('change', (e) => { S.rec = { ...recOpts(), [k]: e.target.checked }; save(); });
   }
+  const file = $('#recbgfile');
+  $('.bgsw', pop).addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    // la imagen: elegir archivo si no hay ninguna o si ya estaba elegida (para cambiarla)
+    if (b.dataset.v === 'image' && (!bgThumb || recOpts().bg === 'image')) { file.click(); return; }
+    S.rec = { ...recOpts(), bg: b.dataset.v };
+    save();
+    reflectRecSetup();
+  });
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    file.value = '';
+    if (!f) return;
+    try { const bmp = await createImageBitmap(f); bmp.close(); } catch { toast('Esa imagen no se puede abrir'); return; }
+    await setBgImage(f).catch(() => {});
+    if (bgThumb) URL.revokeObjectURL(bgThumb);
+    bgThumb = URL.createObjectURL(f);
+    S.rec = { ...recOpts(), bg: 'image' };
+    save();
+    reflectRecSetup();
+  });
+  getBgImage().then((b) => { if (b) { bgThumb = URL.createObjectURL(b); reflectRecSetup(); } });
   $('#recgo').addEventListener('click', () => {
     const o = recOpts();
     startRecording({ kind: o.kind === 'all' && panes.length < 2 ? 'device' : o.kind, pane: active || panes[0], opts: o });
@@ -1102,10 +1153,13 @@ async function beginRecording(spec) {
     worker: null, gen: null, audioCtx: null,
     bubble: { ...(S.recBubble || { x: 0, y: 0, d: 0.24 }), on: !!media?.getVideoTracks().length },
     mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null,
+    marks: [], acts: [],
   };
   const recBg = S.bg || getComputedStyle(document.body).backgroundColor;
+  rec.bgColor = recBg;
   target.style.setProperty('--rec-bg', recBg);
   target.classList.add('rec-target');
+  rehost(); // el dibujo en vivo pasa al elemento grabado
   // Solo pantalla con compositor: se captura con margen (como el dispositivo) y el worker recorta
   // la pantalla. Una captura ajustada al borde hace que Chromium cambie el DPR de la pestaña
   // (2 → 2.0000000298) y los iframes de otro origen se maquetan más anchos (402 → 503 px).
@@ -1133,6 +1187,9 @@ async function beginRecording(spec) {
     const proc = new MediaStreamTrackProcessor({ track });
     const gen = new MediaStreamTrackGenerator({ kind: 'video' });
     const camReadable = camTrack ? new MediaStreamTrackProcessor({ track: camTrack }).readable : null;
+    const bgKind = effectiveBg(o, spec.kind);
+    if (fmt && bgKind !== 'auto' && bgKind !== 'blur') rec.bgArt = await renderBackground(bgKind, fmt[0], fmt[1]).catch(() => null);
+    if (!rec) return;
     const worker = new Worker('rec-worker.js');
     rec.worker = worker;
     rec.gen = gen;
@@ -1145,7 +1202,8 @@ async function beginRecording(spec) {
       type: 'init', src: proc.readable, crop, out: gen.writable, cam: camReadable,
       W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, margin: rec.margin,
       round: fmt && spec.kind === 'screen' ? 0.085 : 0, bubble: rec.bubble,
-    }, [proc.readable, gen.writable, ...(camReadable ? [camReadable] : [])]);
+      bgImg: rec.bgArt?.bitmap || null, blur: bgKind === 'blur',
+    }, [proc.readable, gen.writable, ...(camReadable ? [camReadable] : []), ...(rec.bgArt ? [rec.bgArt.bitmap] : [])]);
     if (camTrack) $('video', $('#cambubble')).srcObject = new MediaStream([camTrack]);
     videoTrack = gen;
   }
@@ -1167,7 +1225,8 @@ async function beginRecording(spec) {
   const mr = new MediaRecorder(new MediaStream([videoTrack, ...audio]), { mimeType, videoBitsPerSecond, audioBitsPerSecond: 192000 });
   const chunks = [];
   mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-  mr.onstop = () => finishRecording(chunks, mr.mimeType || mimeType || 'video/webm');
+  const r0 = rec;
+  mr.onstop = () => finishRecording(chunks, mr.mimeType || mimeType || 'video/webm', { marks: r0.marks, acts: r0.acts });
   mr.start(500); // un fotograma clave por fragmento: recortes rápidos y precisos
   rec.mr = mr;
   rec.t0 = performance.now();
@@ -1208,6 +1267,18 @@ function feedFocus(p, x, y, down) {
   rec.worker.postMessage({ type: 'focus', phase, x: nx, y: ny });
 }
 
+/* Teclas en pantalla: el compositor las dibuja en el video; aquí, la misma píldora sobre la guía */
+let keyTimer = 0;
+const keyHud = createKeyHud((text) => {
+  if (!rec?.worker) return;
+  rec.worker.postMessage({ type: 'keys', text });
+  const k = $('#keyhud');
+  k.textContent = text;
+  k.classList.add('on');
+  clearTimeout(keyTimer);
+  keyTimer = setTimeout(() => k.classList.remove('on'), KEY_HOLD);
+});
+
 /* Guía del lienzo y burbuja de cámara: lo que se ve aquí es exactamente lo que sale en el video */
 function recCanvasBox() {
   const t = rec.view.getBoundingClientRect();
@@ -1233,7 +1304,16 @@ function placeRecUi(first = false) {
   const label = $('span', g);
   label.textContent = `${rec.fmt ? rec.opts.format : 'Original'} · ${b.W} × ${b.H}`;
   label.style.transform = `translate(${il}px, ${it}px)`;
+  // misma geometría que la píldora del compositor, en px de pantalla
+  const k = b.width / b.W, m = Math.min(b.W, b.H);
+  g.style.setProperty('--kfs', `${Math.round(m * 0.034) * k}px`);
+  g.style.setProperty('--kb', `${m * 0.06 * k}px`);
   g.hidden = false;
+  // el margen capturado alrededor del dispositivo muestra justo su trozo del fondo del video
+  if (rec.bgArt) {
+    const t = rec.target.getBoundingClientRect();
+    rec.target.style.setProperty('--rec-bg', `url("${rec.bgArt.url}") ${b.left - t.left}px ${b.top - t.top}px / ${b.width}px ${b.height}px no-repeat ${rec.bgColor}`);
+  }
   if (first && rec.bubble.on && !S.recBubble) {
     // por defecto abajo a la derecha, dentro de la parte visible del lienzo
     const st = stage.getBoundingClientRect();
@@ -1306,6 +1386,7 @@ function initBubble() {
 
 const replaceRecUi = () => { if (rec?.worker) placeRecUi(); };
 addEventListener('resize', replaceRecUi);
+addEventListener('resize', placeBar);
 stage.addEventListener('scroll', replaceRecUi, { passive: true });
 
 function countdown(target) {
@@ -1343,6 +1424,27 @@ function countdown(target) {
   });
 }
 
+// Tiempo del video en curso (s): sin las pausas, igual que el archivo final
+const recNow = () => (rec.elapsed + (rec.paused ? 0 : performance.now() - rec.t0)) / 1000;
+
+// Actividad (toques, teclas, desplazamiento, dibujo): lo que no la tiene se puede acelerar
+function logAct() {
+  if (!rec?.mr || rec.paused) return;
+  const t = recNow();
+  if (t - (rec.acts.at(-1) ?? -1) > 0.1) rec.acts.push(t);
+}
+
+// M durante la grabación: marcador para cortar o saltar después
+function addRecMark() {
+  if (!rec?.mr) return;
+  rec.marks.push(recNow());
+  const pill = $('#recpill');
+  pill.classList.remove('marked');
+  void pill.offsetWidth;
+  pill.classList.add('marked');
+  toast(`Marcador ${rec.marks.length}`);
+}
+
 function stopRecording() {
   if (!rec) return;
   // antes de que empiece a grabar (preparación o cuenta regresiva) detener equivale a cancelar
@@ -1367,6 +1469,9 @@ function cleanupRecording() {
   rec.worker?.postMessage({ type: 'stop' });
   rec.audioCtx?.close().catch(() => {});
   $('#recframe').hidden = true;
+  clearTimeout(keyTimer);
+  $('#keyhud').classList.remove('on');
+  keyHud.reset();
   const bubble = $('#cambubble');
   bubble.hidden = true;
   $('video', bubble).srcObject = null;
@@ -1374,16 +1479,18 @@ function cleanupRecording() {
   const bare = rec.spec.pane?.bare;
   if (bare) { rec.spec.pane.bare = false; rec.spec.pane.frozenScale = rec.prevFrozen || 0; }
   rec.target.style.removeProperty('--rec-bg');
+  if (rec.bgArt) URL.revokeObjectURL(rec.bgArt.url);
   document.body.classList.remove('rec-all');
   const pane = rec.spec.pane;
   rec = null;
+  rehost();
   for (const p of panes) p.ptrDown = false;
   if (bare && pane.el.isConnected) render(pane);
   setPointerTracking();
   updateRecUi();
 }
 
-async function finishRecording(chunks, type) {
+async function finishRecording(chunks, type, meta = {}) {
   cleanupRecording();
   if (!chunks.length) { toast('No se grabó nada'); return; }
   const raw = new Blob(chunks, { type });
@@ -1393,7 +1500,7 @@ async function finishRecording(chunks, type) {
     const parsed = parseFmp4(await raw.arrayBuffer());
     // MP4 normal (no fragmentado): duración exacta, se adelanta bien y abre en cualquier reproductor
     const full = new Blob([writeMp4(parsed)], { type: 'video/mp4' });
-    openEditor({ parsed, full, name });
+    openEditor({ parsed, full, name, marks: meta.marks || [], acts: meta.acts || [] });
   } catch {
     download(raw, name);
     toast('Video guardado');
@@ -1416,37 +1523,68 @@ function updateRecUi() {
   $('use', pb).setAttribute('href', rec.paused ? '#i-play' : '#i-pause');
 }
 
-/* ---------- editor: recorte, GIF y guardado ---------- */
+/* ---------- editor: recorte, cortes, pausas 4×, GIF y guardado ---------- */
 
 const ed = { open: false, saved: false };
 const fmtT = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+const edSegs = () => (ed.parsed ? segmentsOf({ A: ed.a * ed.dur, B: ed.b * ed.dur, cuts: ed.cuts, idle: ed.idle, speedOn: ed.speedOn }) : []);
+const edKey = () => JSON.stringify([ed.a, ed.b, ed.cuts, ed.speedOn, ed.idle?.map((r) => r.on)]);
 
-function openEditor({ parsed, full, name }) {
+function openEditor({ parsed, full, name, marks = [], acts = [] }) {
   const card = $('#recdone');
   const v = $('video', card);
   stopGif();
+  stopRender();
   ed.pendingSeek = null;
   if (ed.url) URL.revokeObjectURL(ed.url);
+  if (ed.cut?.url) URL.revokeObjectURL(ed.cut.url);
+  if (ed.rendered?.url) URL.revokeObjectURL(ed.rendered.url);
   const dur = durationOf(parsed);
   const url = URL.createObjectURL(full);
-  Object.assign(ed, { open: true, saved: false, parsed, full, name, dur, url, a: 0, b: 1, token: (ed.token || 0) + 1, gifBusy: false });
+  const cleanMarks = marks.filter((m) => m > 0.05 && m < dur - 0.05).sort((a, b) => a - b);
+  const idle = detectIdle(acts, dur);
+  Object.assign(ed, {
+    open: true, saved: false, parsed, full, name, dur, url, a: 0, b: 1,
+    marks: cleanMarks, cuts: [], selCut: -1, idle, speedOn: false,
+    token: (ed.token || 0) + 1, gifBusy: false, renderBusy: false,
+    cut: null, rendered: null, gif: null,
+  });
   const t = videoTrackOf(parsed);
   card.style.setProperty('--ar', `${t.width} / ${t.height}`);
   card.style.setProperty('--arn', (t.width / t.height).toFixed(4));
   // las bandas de la vista previa toman el fondo del propio video: se ve continuo, sin barras negras
   card.style.setProperty('--vbg', S.bg || getComputedStyle(document.body).backgroundColor);
+  // …y después el color real de la esquina del video: el códec lo desplaza un poco y se notaría el borde
+  v.addEventListener('loadeddata', () => {
+    try {
+      const c = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+      const px = (x, y) => { c.drawImage(v, x, y, 6, 6, 0, 0, 1, 1); return c.getImageData(0, 0, 1, 1).data; };
+      const [r, g, b] = px(2, 2);
+      const [r2, g2, b2] = px(v.videoWidth - 8, v.videoHeight - 8);
+      // fondo liso: bandas del mismo color (continuo); degradado o imagen: bandas neutras
+      const flat = Math.abs(r - r2) + Math.abs(g - g2) + Math.abs(b - b2) < 12;
+      card.style.setProperty('--vbg', flat ? `rgb(${r} ${g} ${b})` : 'var(--field)');
+    } catch {}
+  }, { once: true });
   v.src = url;
+  v.playbackRate = 1;
+  v.muted = false;
   v.currentTime = 0;
   v.play().catch(() => {});
   for (const b of $$('.rd-btn', card)) { b.disabled = false; b.classList.remove('danger'); }
   $('[data-a="discard"]', card).textContent = 'Descartar';
   $('[data-a="gif"]', card).textContent = 'GIF';
   $('[data-a="save"]', card).textContent = 'Guardar video';
+  const sp = $('[data-a="speed"]', card);
+  sp.hidden = !idle.length;
+  sp.classList.remove('on');
+  sp.title = `Acelerar ${SPEED}× las pausas sin actividad (${idle.length})`;
   card.classList.remove('out');
   card.hidden = false;
   $('[data-a="save"]', card).focus({ preventScroll: true });
   setRange();
-  requestAnimationFrame(() => thumbs(ed.token));
+  renderTimeline();
+  requestAnimationFrame(() => { renderTimeline(); thumbs(ed.token); });
   edLoop();
 }
 
@@ -1457,6 +1595,7 @@ function closeEditor() {
   ed.token++;
   cancelAnimationFrame(ed.raf);
   stopGif();
+  stopRender();
   if (card.contains(document.activeElement)) $('#recbtn').focus({ preventScroll: true });
   card.classList.add('out');
   card.addEventListener('animationend', () => {
@@ -1464,11 +1603,29 @@ function closeEditor() {
     card.hidden = true;
     const v = $('video', card);
     v.pause();
+    v.playbackRate = 1;
+    v.muted = false;
     v.removeAttribute('src');
     v.load();
     if (ed.url) { URL.revokeObjectURL(ed.url); ed.url = null; }
-    ed.parsed = ed.full = null;
+    if (ed.cut?.url) URL.revokeObjectURL(ed.cut.url);
+    if (ed.rendered?.url) URL.revokeObjectURL(ed.rendered.url);
+    ed.parsed = ed.full = ed.cut = ed.rendered = ed.gif = null;
   }, { once: true });
+}
+
+function markDirty() {
+  const card = $('#recdone');
+  ed.saved = false;
+  const d = $('[data-a="discard"]', card);
+  d.textContent = 'Descartar';
+  d.classList.remove('danger');
+  if (ed.rendered && ed.rendered.key !== edKey()) {
+    if (ed.rendered.url) URL.revokeObjectURL(ed.rendered.url);
+    ed.rendered = null;
+  }
+  setRange();
+  renderTimeline();
 }
 
 function setRange() {
@@ -1476,7 +1633,87 @@ function setRange() {
   card.style.setProperty('--a', ed.a);
   card.style.setProperty('--b', ed.b);
   const a = ed.a * ed.dur, b = ed.b * ed.dur;
-  $('.rd-time', card).textContent = `${fmtT(a)} – ${fmtT(b)}  ·  ${(b - a).toFixed(1)} s`;
+  const segs = edSegs();
+  const out = outDuration(segs);
+  $('.rd-time', card).textContent = `${fmtT(a)}–${fmtT(b)} · ${out.toFixed(1)} s`;
+  const empty = out < 0.05;
+  if (!ed.renderBusy) $('[data-a="save"]', card).disabled = empty;
+  if (!ed.gifBusy) $('[data-a="gif"]', card).disabled = empty;
+  $('[data-a="share"]', card).disabled = empty;
+}
+
+function renderTimeline() {
+  const card = $('#recdone');
+  const layer = $('.rd-layer', card);
+  if (!layer || !ed.open || !ed.dur) return;
+  const w = ed.trimW || $('.rd-trim', card).clientWidth || 500;
+  const parts = [];
+  if (ed.speedOn) {
+    ed.idle.forEach((r, i) => {
+      const l = (r.a / ed.dur) * 100, wd = ((r.b - r.a) / ed.dur) * 100;
+      const narrow = (wd / 100) * w < 34;
+      const tip = r.on ? 'Dejar a velocidad normal' : `Acelerar ${SPEED}×`;
+      parts.push(`<div class="rd-idle${r.on ? '' : ' off'}${narrow ? ' narrow' : ''}" data-idle="${i}" style="left:${l}%;width:${wd}%"><span title="${tip}">${SPEED}×</span></div>`);
+    });
+  }
+  ed.cuts.forEach((c, i) => {
+    const l = (c.a / ed.dur) * 100, wd = ((c.b - c.a) / ed.dur) * 100;
+    parts.push(`<div class="rd-cut${i === ed.selCut ? ' sel' : ''}" data-cut="${i}" style="left:${l}%;width:${wd}%"><i class="rd-ch l"></i><i class="rd-ch r"></i><button class="rd-cx" title="Quitar corte">×</button></div>`);
+  });
+  ed.marks.forEach((m, i) => {
+    parts.push(`<i class="rd-mk" data-mk="${i}" title="Marcador ${i + 1} (${fmtT(m)})" style="left:${(m / ed.dur) * 100}%"></i>`);
+  });
+  layer.innerHTML = parts.join('');
+}
+
+function mergeCuts(selObj = null) {
+  const sorted = ed.cuts.map((c) => ({ a: c.a, b: c.b, sel: c === selObj })).sort((p, q) => p.a - q.a);
+  const out = [];
+  for (const x of sorted) {
+    const l = out.at(-1);
+    if (l && x.a <= l.b + 0.01) { l.b = Math.max(l.b, x.b); l.sel ||= x.sel; } else out.push(x);
+  }
+  const idx = out.findIndex((x) => x.sel);
+  ed.cuts = out.map(({ a, b }) => ({ a, b }));
+  ed.selCut = selObj ? idx : -1;
+}
+
+function removeCut(i) {
+  if (i < 0 || i >= ed.cuts.length) return;
+  ed.cuts.splice(i, 1);
+  ed.selCut = -1;
+  markDirty();
+}
+
+function addEditorCut() {
+  if (!ed.open) return;
+  const v = $('#recdone video');
+  const A = ed.a * ed.dur, B = ed.b * ed.dur;
+  let c = cutAround(v.currentTime, ed.marks, ed.dur);
+  c = { a: Math.max(A, c.a), b: Math.min(B, c.b) };
+  if (c.b - c.a < 0.1) {
+    const mid = Math.min(B, Math.max(A, v.currentTime));
+    const a = Math.max(A, Math.min(mid - 0.5, B - Math.min(1, (B - A) * 0.5)));
+    c = { a, b: Math.min(B, a + Math.min(1, (B - A) * 0.5)) };
+  }
+  if (c.b - c.a < 0.08) return;
+  const res = addCut(ed.cuts, c);
+  ed.cuts = res.cuts;
+  ed.selCut = res.index;
+  markDirty();
+  const segs = edSegs();
+  if (segs.length && !segs.some((s) => v.currentTime >= s.s0 && v.currentTime < s.s1)) {
+    const next = segs.find((s) => s.s0 >= v.currentTime) || segs[0];
+    seekTo(v, next.s0);
+  }
+}
+
+function toggleSpeed() {
+  if (!ed.open || !ed.idle.length) return;
+  if (!ed.speedOn && ed.idle.every((r) => !r.on)) for (const r of ed.idle) r.on = true;
+  ed.speedOn = !ed.speedOn;
+  $('#recdone [data-a="speed"]').classList.toggle('on', ed.speedOn);
+  markDirty();
 }
 
 // Miniaturas de la tira: se dibujan una a una sin bloquear
@@ -1514,11 +1751,32 @@ function edLoop() {
   const trim = $('.rd-trim', card);
   const play = $('.rd-play use', card);
   // ancho de la tira medido fuera del bucle: el rAF solo escribe, nunca fuerza layout
-  if (!ed.ro) { ed.trimW = trim.clientWidth; ed.ro = new ResizeObserver(([e]) => { ed.trimW = e.contentRect.width; }); ed.ro.observe(trim); }
+  if (!ed.ro) {
+    ed.trimW = trim.clientWidth;
+    ed.ro = new ResizeObserver(([e]) => { ed.trimW = e.contentRect.width; if (ed.open) renderTimeline(); });
+    ed.ro.observe(trim);
+  }
   let wasPaused = null;
   const tick = () => {
     if (!ed.open) return;
-    if (!v.paused && !ed.scrub && v.currentTime >= ed.b * ed.dur - 0.02) v.currentTime = ed.a * ed.dur;
+    if (!v.paused && !ed.scrub) {
+      const segs = edSegs();
+      if (!segs.length) {
+        v.pause();
+      } else {
+        const t = v.currentTime;
+        const cur = segs.find((s) => t >= s.s0 - 0.02 && t < s.s1 - 0.015);
+        if (!cur) {
+          const next = segs.find((s) => s.s0 >= t - 0.015) || segs[0];
+          v.currentTime = next.s0;
+          if (v.playbackRate !== next.speed) v.playbackRate = next.speed;
+          v.muted = next.speed !== 1;
+        } else {
+          if (v.playbackRate !== cur.speed) v.playbackRate = cur.speed;
+          v.muted = cur.speed !== 1;
+        }
+      }
+    }
     head.style.transform = `translate3d(${(v.currentTime / ed.dur) * ed.trimW}px, 0, 0)`;
     if (wasPaused !== v.paused) { wasPaused = v.paused; play.setAttribute('href', v.paused ? '#i-play' : '#i-pause'); }
     ed.raf = requestAnimationFrame(tick);
@@ -1536,25 +1794,171 @@ function seekTo(v, t) {
 function togglePlay() {
   const v = $('#recdone video');
   if (v.paused) {
-    if (v.currentTime < ed.a * ed.dur || v.currentTime >= ed.b * ed.dur - 0.05) v.currentTime = ed.a * ed.dur;
+    const segs = edSegs();
+    if (!segs.length) return;
+    const t = v.currentTime;
+    let cur = segs.find((s) => t >= s.s0 - 0.02 && t < s.s1 - 0.04);
+    if (!cur) { cur = segs.find((s) => s.s0 >= t) || segs[0]; v.currentTime = cur.s0; }
+    v.playbackRate = cur.speed;
+    v.muted = cur.speed !== 1;
     v.play().catch(() => {});
   } else v.pause();
 }
 
-function saveVideo() {
-  const whole = ed.a <= 0.0005 && ed.b >= 0.9995;
-  let blob = ed.full;
-  if (!whole) {
-    try { blob = new Blob([writeMp4(ed.parsed, ed.a * ed.dur, ed.b * ed.dur)], { type: 'video/mp4' }); }
+// El video con el recorte simple (sin cortes ni aceleración: instantáneo y sin recodificar)
+function editedBlob() {
+  if (ed.a <= 0.0005 && ed.b >= 0.9995) return ed.full;
+  if (ed.cut?.a === ed.a && ed.cut?.b === ed.b) return ed.cut.blob;
+  const blob = new Blob([writeMp4(ed.parsed, ed.a * ed.dur, ed.b * ed.dur)], { type: 'video/mp4' });
+  if (ed.cut?.url) URL.revokeObjectURL(ed.cut.url);
+  ed.cut = { a: ed.a, b: ed.b, blob, url: null };
+  return blob;
+}
+
+function editedUrl() {
+  const segs = edSegs();
+  if (needsRender(segs)) return ed.rendered?.key === edKey() ? (ed.rendered.url ||= URL.createObjectURL(ed.rendered.blob)) : null;
+  const blob = editedBlob();
+  if (blob === ed.full) return ed.url;
+  return (ed.cut.url ||= URL.createObjectURL(blob));
+}
+
+function stopRender() {
+  ed.renderWorker?.terminate();
+  ed.renderWorker = null;
+  ed.renderJob = null;
+  ed.renderBusy = false;
+}
+
+function ensureRendered(onProgress) {
+  const key = edKey();
+  if (ed.rendered?.key === key) return Promise.resolve(ed.rendered);
+  if (ed.renderJob?.key === key) {
+    if (onProgress) ed.renderJob.listeners.push(onProgress);
+    return ed.renderJob.promise;
+  }
+  stopRender();
+  const segs = edSegs();
+  const token = ed.token;
+  const listeners = onProgress ? [onProgress] : [];
+  const w = new Worker('render-worker.js', { type: 'module' });
+  ed.renderWorker = w;
+  ed.renderBusy = true;
+  const promise = new Promise((resolve, reject) => {
+    const finish = (err, done) => {
+      if (ed.renderWorker !== w) { reject(new Error('Cancelado')); return; }
+      ed.renderWorker = null;
+      ed.renderJob = null;
+      ed.renderBusy = false;
+      w.terminate();
+      if (err || token !== ed.token) { reject(new Error(err || 'Cancelado')); return; }
+      const blob = new Blob([done.mp4], { type: 'video/mp4' });
+      if (ed.rendered?.url) URL.revokeObjectURL(ed.rendered.url);
+      ed.rendered = { key, blob, parsed: done.parsed, duration: done.duration, url: null };
+      resolve(ed.rendered);
+    };
+    w.onerror = (e) => { e.preventDefault(); finish(e.message || 'error interno'); };
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.progress != null) { for (const fn of listeners) fn(m.progress); return; }
+      finish(m.error, m.done);
+    };
+    const copy = ed.parsed.buffer.slice(0);
+    w.postMessage({ buffer: copy, tracks: ed.parsed.tracks, origin: originOf(ed.parsed), segments: segs }, [copy]);
+  });
+  ed.renderJob = { key, promise, listeners };
+  return promise;
+}
+
+async function saveVideo() {
+  const card = $('#recdone');
+  const saveBtn = $('[data-a="save"]', card);
+  const segs = edSegs();
+  if (!segs.length) return;
+  let blob;
+  if (needsRender(segs)) {
+    const token = ed.token;
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Procesando 0 %';
+    try {
+      const r = await ensureRendered((p) => { if (token === ed.token && ed.open) saveBtn.textContent = `Procesando ${Math.round(p * 100)} %`; });
+      if (token !== ed.token || !ed.open) return;
+      blob = r.blob;
+    } catch (err) {
+      if (token === ed.token && ed.open) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Guardar video';
+        toast('No se pudo procesar: ' + (err?.message || err));
+      }
+      return;
+    }
+    saveBtn.disabled = false;
+  } else {
+    try { blob = editedBlob(); }
     catch (err) { toast('No se pudo recortar: ' + (err?.message || err)); return; }
   }
   download(blob, ed.name);
   ed.saved = true;
-  const card = $('#recdone');
-  $('[data-a="save"]', card).textContent = 'Guardado';
+  saveBtn.textContent = 'Guardado';
   $('[data-a="discard"]', card).textContent = 'Cerrar';
   $('[data-a="discard"]', card).classList.remove('danger');
-  setTimeout(() => { if (ed.open) $('[data-a="save"]', card).textContent = 'Guardar video'; }, 1600);
+  setTimeout(() => { if (ed.open && !ed.renderBusy) saveBtn.textContent = 'Guardar video'; }, 1600);
+}
+
+/* Compartir: hoja de macOS (Mensajes, AirDrop, Mail…), fotograma al portapapeles o arrastrar */
+function shareMenu(anchor) {
+  const v = $('#recdone video');
+  const items = [];
+  const segs = edSegs();
+  const key = edKey();
+  const shareVideo = async () => {
+    if (!needsRender(segs)) { shareFiles([new File([editedBlob()], ed.name, { type: 'video/mp4' })]); return; }
+    if (ed.rendered?.key === key) { shareFiles([new File([ed.rendered.blob], ed.name, { type: 'video/mp4' })]); return; }
+    const saveBtn = $('#recdone [data-a="save"]');
+    const token = ed.token;
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Procesando 0 %';
+    try {
+      const r = await ensureRendered((p) => { if (token === ed.token && ed.open) saveBtn.textContent = `Procesando ${Math.round(p * 100)} %`; });
+      if (token !== ed.token || !ed.open) return;
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Guardar video';
+      try { await navigator.share({ files: [new File([r.blob], ed.name, { type: 'video/mp4' })] }); }
+      catch (err) {
+        if (err?.name === 'NotAllowedError') toast('Video listo: pulsa Compartir de nuevo');
+        else if (err?.name !== 'AbortError') toast('No se pudo compartir: ' + (err?.message || err));
+      }
+    } catch (err) {
+      if (token === ed.token && ed.open) { saveBtn.disabled = false; saveBtn.textContent = 'Guardar video'; toast('No se pudo procesar: ' + (err?.message || err)); }
+    }
+  };
+  if (navigator.canShare?.({ files: [new File([''], 'x.mp4', { type: 'video/mp4' })] })) {
+    items.push({ text: 'Compartir video…', run: shareVideo });
+    if (ed.gif && ed.gif.key === key) {
+      items.push({ text: 'Compartir GIF…', run: () => shareFiles([new File([ed.gif.blob], ed.gif.name, { type: 'image/gif' })]) });
+    }
+    items.push('-');
+  }
+  items.push({ text: 'Copiar fotograma', run: () => frameShot(v, true) });
+  items.push({ text: 'Guardar fotograma', run: () => frameShot(v, false) });
+  showMenu(anchor, items);
+}
+
+async function shareFiles(files) {
+  try { await navigator.share({ files }); }
+  catch (err) { if (err?.name !== 'AbortError') toast('No se pudo compartir: ' + (err?.message || err)); }
+}
+
+// El fotograma que se ve en la vista previa, a resolución completa del video
+async function frameShot(v, copy) {
+  const t = videoTrackOf(ed.parsed);
+  const cv = new OffscreenCanvas(t.width, t.height);
+  cv.getContext('2d').drawImage(v, 0, 0, t.width, t.height);
+  const blob = await cv.convertToBlob({ type: 'image/png' });
+  const name = ed.name.replace(/\.mp4$/, `-${v.currentTime.toFixed(1).replace('.', '_')}s.png`);
+  if (!copy) { download(blob, name); return; }
+  try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Fotograma copiado'); }
+  catch { download(blob, name); toast('No se pudo copiar: se descargó'); }
 }
 
 function stopGif() {
@@ -1565,13 +1969,37 @@ function stopGif() {
 
 async function exportGif(btn) {
   if (ed.gifBusy) return;
+  const segs = edSegs();
+  if (!segs.length) return;
   ed.gifBusy = true; // antes de cualquier await: un doble clic no lanza dos exportaciones
   const token = ed.token;
+  const key = edKey();
   const name = ed.name ? ed.name.replace(/\.mp4$/, '.gif') : fileName('video', 'gif');
-  const t = videoTrackOf(ed.parsed);
+  btn.disabled = true;
+  btn.textContent = 'GIF 0 %';
+  let srcParsed = ed.parsed;
+  let a = ed.a * ed.dur, b = ed.b * ed.dur;
+  let pBase = 0, pSpan = 1;
+  if (needsRender(segs)) {
+    pBase = 0.4; pSpan = 0.6;
+    try {
+      const r = await ensureRendered((p) => { if (token === ed.token && ed.open) btn.textContent = `GIF ${Math.round(p * 40)} %`; });
+      if (token !== ed.token || !ed.open) { ed.gifBusy = false; return; }
+      srcParsed = r.parsed;
+      a = 0;
+      b = r.duration;
+    } catch (err) {
+      ed.gifBusy = false;
+      if (token === ed.token && ed.open) { btn.disabled = false; btn.textContent = 'GIF'; toast('No se pudo crear el GIF: ' + (err?.message || err)); }
+      return;
+    }
+  }
+  const t = videoTrackOf(srcParsed);
   const config = decoderConfig(t);
   if (!config || !window.VideoDecoder || !(await VideoDecoder.isConfigSupported(config).catch(() => ({}))).supported) {
     ed.gifBusy = false;
+    btn.disabled = false;
+    btn.textContent = 'GIF';
     toast('Este navegador no puede generar GIF');
     return;
   }
@@ -1579,10 +2007,7 @@ async function exportGif(btn) {
   const k = Math.min(1, 720 / Math.max(t.width, t.height));
   const outW = Math.max(2, Math.round((t.width * k) / 2) * 2);
   const outH = Math.max(2, Math.round((t.height * k) / 2) * 2);
-  const a = ed.a * ed.dur, b = ed.b * ed.dur;
-  const samples = videoSamples(ed.parsed, a, b);
-  btn.disabled = true;
-  btn.textContent = 'GIF 0 %';
+  const samples = videoSamples(srcParsed, a, b);
   const w = new Worker('gif-worker.js');
   ed.gifWorker = w;
   const finish = (err, blob) => {
@@ -1592,12 +2017,13 @@ async function exportGif(btn) {
     btn.textContent = 'GIF';
     if (err) { toast('No se pudo crear el GIF: ' + err); return; }
     download(blob, name);
+    ed.gif = { blob, name, key };
     toast(`GIF guardado · ${(blob.size / 1048576).toFixed(1)} MB`);
   };
   w.onerror = (e) => { e.preventDefault(); finish(e.message || 'error interno'); };
   w.onmessage = (e) => {
     const m = e.data;
-    if (m.progress != null) { if (ed.gifWorker === w) btn.textContent = `GIF ${Math.round(m.progress * 100)} %`; return; }
+    if (m.progress != null) { if (ed.gifWorker === w) btn.textContent = `GIF ${Math.round((pBase + m.progress * pSpan) * 100)} %`; return; }
     finish(m.error, m.done);
   };
   w.postMessage({ config, samples, start: a, end: b, outW, outH, fps: 20 }, samples.map((s) => s.data));
@@ -1609,45 +2035,115 @@ function initEditor() {
   const trim = $('.rd-trim', card);
   trim.addEventListener('pointerdown', (e) => {
     if (!ed.open) return;
+    const cx = e.target.closest('.rd-cx');
+    if (cx) { e.preventDefault(); removeCut(+cx.parentElement.dataset.cut); return; }
+    const idSp = e.target.closest('.rd-idle span');
+    if (idSp) {
+      e.preventDefault();
+      const idx = +idSp.parentElement.dataset.idle;
+      ed.idle[idx].on = !ed.idle[idx].on;
+      markDirty();
+      return;
+    }
+    const mk = e.target.closest('.rd-mk');
+    if (mk) {
+      e.preventDefault();
+      const t = Math.min(ed.b * ed.dur, Math.max(ed.a * ed.dur, ed.marks[+mk.dataset.mk]));
+      v.pause();
+      seekTo(v, t);
+      return;
+    }
     e.preventDefault();
     trim.setPointerCapture(e.pointerId);
+    const cutEl = e.target.closest('.rd-cut');
     const h = e.target.closest('.rd-h');
-    const mode = h ? (h.classList.contains('l') ? 'a' : 'b') : 'seek';
-    const gap = Math.min(0.5, ed.dur / 2) / ed.dur;
+    let mode = 'seek';
+    let cutObj = null, startT = 0, origA = 0, origB = 0;
     const r = trim.getBoundingClientRect();
+    if (h) {
+      mode = h.classList.contains('l') ? 'a' : 'b';
+      ed.selCut = -1;
+    } else if (cutEl) {
+      const idx = +cutEl.dataset.cut;
+      ed.selCut = idx;
+      cutObj = ed.cuts[idx];
+      origA = cutObj.a; origB = cutObj.b;
+      startT = ((e.clientX - r.left) / r.width) * ed.dur;
+      const ch = e.target.closest('.rd-ch');
+      mode = ch ? (ch.classList.contains('l') ? 'cut-l' : 'cut-r') : 'cut-move';
+      renderTimeline();
+    } else {
+      ed.selCut = -1;
+      renderTimeline();
+    }
+    const gap = Math.min(0.5, ed.dur / 2) / ed.dur;
     const resume = !v.paused;
     ed.scrub = true;
     v.pause();
-    card.classList.toggle('trimming', mode !== 'seek');
+    card.classList.toggle('trimming', mode === 'a' || mode === 'b');
     const move = (ev) => {
       const f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
-      let at;
-      if (mode === 'a') { ed.a = Math.min(f, ed.b - gap); at = ed.a; }
-      else if (mode === 'b') { ed.b = Math.max(f, ed.a + gap); at = ed.b; }
-      else at = Math.min(ed.b, Math.max(ed.a, f));
-      setRange();
-      seekTo(v, at * ed.dur);
+      const t = f * ed.dur;
+      let at = t;
+      if (mode === 'a') { ed.a = Math.min(f, ed.b - gap); at = ed.a * ed.dur; setRange(); }
+      else if (mode === 'b') { ed.b = Math.max(f, ed.a + gap); at = ed.b * ed.dur; setRange(); }
+      else if (mode === 'cut-l') { cutObj.a = Math.min(cutObj.b - 0.1, Math.max(0, t)); at = cutObj.a; setRange(); renderTimeline(); }
+      else if (mode === 'cut-r') { cutObj.b = Math.max(cutObj.a + 0.1, Math.min(ed.dur, t)); at = cutObj.b; setRange(); renderTimeline(); }
+      else if (mode === 'cut-move') {
+        const w = origB - origA;
+        const na = Math.min(ed.dur - w, Math.max(0, origA + (t - startT)));
+        cutObj.a = na; cutObj.b = na + w;
+        at = na;
+        setRange(); renderTimeline();
+      } else {
+        at = Math.min(ed.b * ed.dur, Math.max(ed.a * ed.dur, t));
+      }
+      seekTo(v, at);
     };
-    move(e);
+    if (mode !== 'cut-move') move(e);
     trim.onpointermove = move;
     trim.onpointerup = trim.onpointercancel = () => {
       trim.onpointermove = null;
       ed.scrub = false;
       card.classList.remove('trimming');
-      if (mode !== 'seek') { ed.saved = false; $('[data-a="discard"]', card).textContent = 'Descartar'; }
+      if (mode.startsWith('cut')) { mergeCuts(cutObj); markDirty(); }
+      else if (mode !== 'seek') markDirty();
       ed.pendingSeek = null; // que un seek en vuelo no devuelva el cabezal al final tras recortar
       v.onseeked = null;
       if (mode === 'b') v.currentTime = ed.a * ed.dur;
-      if (resume || mode !== 'seek') v.play().catch(() => {});
+      if (resume && !mode.startsWith('cut')) v.play().catch(() => {});
+      else if (mode === 'a' || mode === 'b') v.play().catch(() => {});
     };
+  });
+  // arrastrar el video (con su recorte o edición) a Finder, Mensajes, Slack…
+  v.addEventListener('dragstart', (e) => {
+    if (!ed.open) { e.preventDefault(); return; }
+    const u = editedUrl();
+    if (!u) {
+      e.preventDefault();
+      toast('Preparando video editado…');
+      ensureRendered().then(() => { if (ed.open) toast('Video editado listo para arrastrar'); }).catch(() => {});
+      return;
+    }
+    try {
+      e.dataTransfer.setData('DownloadURL', `video/mp4:${ed.name}:${new URL(u, location.href).href}`);
+      e.dataTransfer.effectAllowed = 'copy';
+    } catch { e.preventDefault(); }
   });
   $('.rd-play', card).addEventListener('click', togglePlay);
   v.addEventListener('click', togglePlay);
   card.addEventListener('click', (e) => {
+    const tool = e.target.closest('.rd-tool');
+    if (tool && ed.open) {
+      if (tool.dataset.a === 'cut') addEditorCut();
+      else if (tool.dataset.a === 'speed') toggleSpeed();
+      return;
+    }
     const b = e.target.closest('.rd-btn');
     if (!b || !ed.open) return;
     if (b.dataset.a === 'save') saveVideo();
     else if (b.dataset.a === 'gif') exportGif(b);
+    else if (b.dataset.a === 'share') shareMenu(b);
     else if (b.dataset.a === 'discard') {
       if (ed.saved || b.classList.contains('danger')) { closeEditor(); return; }
       b.classList.add('danger');
@@ -1851,6 +2347,7 @@ $('#shotall').addEventListener('click', (e) => {
   ]);
 });
 $('#recbtn').addEventListener('click', (e) => recMenu(e.currentTarget));
+$('#recmark').addEventListener('click', addRecMark);
 $('#recstop').addEventListener('click', stopRecording);
 $('#recpause').addEventListener('click', togglePause);
 $('#presentbtn').addEventListener('click', togglePresent);
@@ -1870,7 +2367,7 @@ function togglePresent() {
   closePopovers();
   if (on) toast('Modo presentación · P o Esc para salir');
   setPointerTracking();
-  setTimeout(() => panes.forEach(applyScale), 320);
+  setTimeout(() => { panes.forEach(applyScale); placeBar(); }, 320);
 }
 
 async function applyPreset(ids) {
@@ -1897,9 +2394,15 @@ addEventListener('keydown', (e) => {
     // sobre un botón enfocado, Espacio y Enter lo activan a él (comportamiento nativo)
     if (e.key === ' ' && !onButton) { e.preventDefault(); togglePlay(); return; }
     if (e.key === 'Enter' && !onButton) { e.preventDefault(); saveVideo(); return; }
+    if (e.key.toLowerCase() === 'c' && !onButton) { e.preventDefault(); addEditorCut(); return; }
+    if ((e.key === 'Backspace' || e.key === 'Delete') && ed.selCut >= 0) { e.preventDefault(); removeCut(ed.selCut); return; }
     if (e.key === 'Escape' && $('#menu').hidden && $('#settings').hidden && $('#recsetup').hidden) { e.preventDefault(); $('#recdone [data-a="discard"]').click(); return; }
   }
   if (e.key === 'Enter' && !$('#recsetup').hidden && !typing && !onButton) { e.preventDefault(); $('#recgo').click(); return; }
+  if (isDrawing()) {
+    if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); undoDrawing(); return; }
+    if (e.key === 'Escape' && [...$$('.popover')].every((x) => x.hidden)) { e.preventDefault(); setDrawing(false); return; }
+  }
   if (e.key === 'Escape') {
     if (rec && !rec.mr) { stopRecording(); return; }
     if ([...$$('.popover')].some((x) => !x.hidden)) closePopovers();
@@ -1914,7 +2417,9 @@ addEventListener('keydown', (e) => {
     case 'f': setSetting('frame', !S.frame); break;
     case 's': shoot(p, true, false); break;
     case 'v': if (rec) stopRecording(); else recMenu($('#recbtn')); break;
+    case 'm': if (rec?.mr) addRecMark(); break;
     case 'p': togglePresent(); break;
+    case 'a': toggleDrawing(); break;
     case 'o': if (!toggleOverlay(p)) toast('Este dispositivo no tiene capa de diseño'); break;
     case 'n': addDevice(); break;
     case '0': S.zoom = 'fit'; reflectSettings(); panes.forEach(applyScale); save(); break;
@@ -1940,6 +2445,8 @@ new ResizeObserver(relayout).observe(stage);
   initRecSetup();
   initEditor();
   initConsole();
+  initAnnotate({ hostFor: () => rec?.target || panesEl, onActivity: () => logAct(), onChange: (on) => $('#drawbtn').classList.toggle('on', on) });
+  $('#drawbtn').addEventListener('click', toggleDrawing);
   initOverlay({ panes: () => panes, frameOf: (p) => p.iframe?.contentWindow, modeFull: () => S.mode === 'full' });
   reflectSettings();
   renderRecent();

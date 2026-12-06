@@ -482,9 +482,11 @@
     }, 60);
   }, true);
 
+  const secret = (el) => el?.tagName === 'INPUT' && el.type === 'password';
   const pressKey = (k) => {
     const el = deepActive();
     if (!editable(el)) return;
+    if (ptrOn) send({ t: 'kd', kind: k === '\b' || k === '\n' ? 'special' : 'char', k: k === '\b' ? '⌫' : k === '\n' ? '⏎' : secret(el) ? '•' : k });
     if (k === '\b') { document.execCommand('delete'); return; }
     if (k === '\n') {
       if (el.tagName === 'TEXTAREA' || el.isContentEditable) { document.execCommand('insertLineBreak') || document.execCommand('insertText', false, '\n'); return; }
@@ -634,6 +636,42 @@
     else if (!ptrRaf) ptrRaf = requestAnimationFrame(ptrFlush);
   };
   for (const t of ['pointermove', 'pointerdown', 'pointerup']) addEventListener(t, ptr, { capture: true, passive: true });
+
+  // Teclas para el video (solo mientras se graba o presenta). En campos de contraseña solo se ve •
+  const SPECIAL = {
+    Enter: '⏎', Backspace: '⌫', Delete: '⌦', Tab: '⇥', Escape: 'esc', ArrowLeft: '←', ArrowRight: '→',
+    ArrowUp: '↑', ArrowDown: '↓', PageUp: '⇞', PageDown: '⇟', Home: '↖', End: '↘',
+  };
+  const MODS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn', 'Dead', 'Process', 'Unidentified', 'AltGraph']);
+  const baseOf = (e) => {
+    if (SPECIAL[e.key]) return SPECIAL[e.key];
+    if (e.key === ' ') return 'Espacio';
+    if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3);
+    if (/^Digit\d$/.test(e.code)) return e.code.slice(5);
+    return e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  };
+  // desplazarse con el trackpad no genera eventos de puntero: también cuenta como actividad
+  let actT = 0;
+  addEventListener('scroll', () => {
+    if (!ptrOn) return;
+    const now = performance.now();
+    if (now - actT > 200) { actT = now; send({ t: 'act' }); }
+  }, { capture: true, passive: true });
+  addEventListener('keydown', (e) => {
+    if (!ptrOn || !e.isTrusted || e.isComposing || MODS.has(e.key)) return;
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'm' && !editable(deepActive())) {
+      send({ t: 'mark' });
+      return;
+    }
+    if (e.metaKey || e.ctrlKey) {
+      const mods = (e.ctrlKey ? '⌃' : '') + (e.altKey ? '⌥' : '') + (e.shiftKey ? '⇧' : '') + (e.metaKey ? '⌘' : '');
+      send({ t: 'kd', kind: 'combo', k: mods + baseOf(e) });
+    } else if (SPECIAL[e.key] || /^F\d{1,2}$/.test(e.key)) {
+      send({ t: 'kd', kind: 'special', k: (e.shiftKey && e.key === 'Tab' ? '⇧' : '') + (SPECIAL[e.key] || e.key) });
+    } else if ([...e.key].length === 1) {
+      send({ t: 'kd', kind: 'char', k: secret(deepActive()) ? '•' : e.key });
+    }
+  }, { capture: true, passive: true });
   document.addEventListener('mouseout', (e) => { if (ptrOn && !e.relatedTarget) send({ t: 'ptr', out: true }); }, { passive: true });
 
   let applied = null;

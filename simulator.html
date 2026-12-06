@@ -22,6 +22,13 @@
     <symbol id="i-fold" viewBox="0 0 20 20"><path d="M10 4.2H4.6a1.1 1.1 0 0 0-1.1 1.1v9.4a1.1 1.1 0 0 0 1.1 1.1H10m0-11.6 5.4-1.6a.9.9 0 0 1 1.1.9v11.2a.9.9 0 0 1-.7.9L10 15.8m0-11.6v11.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-target" viewBox="0 0 20 20"><path d="M4 7V5a1 1 0 0 1 1-1h2M13 4h2a1 1 0 0 1 1 1v2M16 13v2a1 1 0 0 1-1 1h-2M7 16H5a1 1 0 0 1-1-1v-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="10" r="1.8" fill="currentColor"/></symbol>
     <symbol id="i-layers" viewBox="0 0 20 20"><path d="m10 3.5 6.5 3.4L10 10.3 3.5 6.9z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m3.5 10.2 6.5 3.4 6.5-3.4M3.5 13.4 10 16.8l6.5-3.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 20 20"><path d="M12.8 4.2a1.6 1.6 0 0 1 2.3 0l.7.7a1.6 1.6 0 0 1 0 2.3L8 15l-3.6.9.9-3.6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m11.5 5.5 3 3" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4.5 15.5 15 5M8.5 5H15v6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-oval" viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7" ry="5.2" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 20 20"><path d="M4 6h12M8 6V4.6c0-.3.3-.6.6-.6h2.8c.3 0 .6.3.6.6V6M5.8 6l.7 9.3c0 .4.4.7.8.7h5.4c.4 0 .8-.3.8-.7L14.2 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-share" viewBox="0 0 20 20"><path d="M7 7.5H5.8c-.7 0-1.3.6-1.3 1.3v6.4c0 .7.6 1.3 1.3 1.3h8.4c.7 0 1.3-.6 1.3-1.3V8.8c0-.7-.6-1.3-1.3-1.3H13M10 12V2.8M7.2 5.4 10 2.6l2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-scissors" viewBox="0 0 20 20"><circle cx="5.5" cy="6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="5.5" cy="14" r="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.6 7.2 16.5 14M7.6 12.8 16.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-ff" viewBox="0 0 20 20"><path d="M3 5.6v8.8c0 .5.6.8 1 .5l5.8-4.4a.6.6 0 0 0 0-1L4 5.1c-.4-.3-1 0-1 .5zM10.4 5.6v8.8c0 .5.6.8 1 .5l5.8-4.4a.6.6 0 0 0 0-1l-5.8-4.4c-.4-.3-1 0-1 .5z" fill="currentColor"/></symbol>
     <symbol id="i-x" viewBox="0 0 20 20"><path d="m6 6 8 8M14 6l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 20 20"><path d="M6 3.8h8a.8.8 0 0 1 .8.8v11.6L10 13l-4.8 3.2V4.6a.8.8 0 0 1 .8-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-out" viewBox="0 0 20 20"><path d="M8.5 5H6a1.5 1.5 0 0 0-1.5 1.5v7.5A1.5 1.5 0 0 0 6 15.5h7.5A1.5 1.5 0 0 0 15 14v-2.5M11.5 4.5h4v4M15.5 4.5 9.5 10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -70,9 +77,11 @@
     <button class="ib" id="recbtn" title="Grabar video"><svg><use href="#i-record"/></svg></button>
     <div class="rec-pill" id="recpill" hidden>
       <i class="dot"></i><span class="t">0:00</span>
+      <button class="rp" id="recmark" title="Marcar momento (M)"><svg><use href="#i-bookmark"/></svg></button>
       <button class="rp" id="recpause" title="Pausar"><svg><use href="#i-pause"/></svg></button>
       <button class="rp" id="recstop" title="Detener y guardar (V)"><svg><use href="#i-stop"/></svg></button>
     </div>
+    <button class="ib" id="drawbtn" title="Dibujar sobre la pantalla (A)"><svg><use href="#i-pen"/></svg></button>
     <button class="ib" id="presentbtn" title="Modo presentación (P)"><svg><use href="#i-present"/></svg></button>
     <button class="ib" id="settingsbtn" title="Ajustes"><svg><use href="#i-sliders"/></svg></button>
   </div>
@@ -247,6 +256,9 @@
       <div><kbd>F</kbd> Marco</div>
       <div><kbd>S</kbd> Captura</div>
       <div><kbd>V</kbd> Grabar</div>
+      <div><kbd>M</kbd> Marcar al grabar</div>
+      <div><kbd>A</kbd> Dibujar</div>
+      <div><kbd>O</kbd> Capa de diseño</div>
       <div><kbd>P</kbd> Presentación</div>
       <div><kbd>0</kbd> Ajustar zoom</div>
       <div><kbd>N</kbd> Nuevo dispositivo</div>
@@ -281,6 +293,23 @@
   <div class="lg-list"></div>
 </div>
 <div id="toast" role="status"></div>
+<div id="drawbar" hidden>
+  <div class="db-tools">
+    <button data-tool="pen" title="Lápiz"><svg><use href="#i-pen"/></svg></button>
+    <button data-tool="arrow" title="Flecha"><svg><use href="#i-arrow"/></svg></button>
+    <button data-tool="oval" title="Óvalo (⇧ para círculo)"><svg><use href="#i-oval"/></svg></button>
+  </div>
+  <i class="db-sep"></i>
+  <div class="db-colors">
+    <button data-color="#ff3b30" title="Rojo" style="--c:#ff3b30"></button>
+    <button data-color="#ffcc00" title="Amarillo" style="--c:#ffcc00"></button>
+    <button data-color="#0a84ff" title="Azul" style="--c:#0a84ff"></button>
+    <button data-color="#ffffff" title="Blanco" style="--c:#ffffff"></button>
+  </div>
+  <i class="db-sep"></i>
+  <button class="db-ib" data-a="clear" title="Borrar todo"><svg><use href="#i-trash"/></svg></button>
+  <button class="db-done" data-a="done">Listo</button>
+</div>
 <div id="countdown" hidden><span></span></div>
 <div class="popover" id="recsetup" hidden>
   <div class="sec">
@@ -291,31 +320,49 @@
     <div class="sec-title">Formato</div>
     <div class="seg" data-rk="format"><button data-v="original">Original</button><button data-v="9:16">9:16</button><button data-v="1:1">1:1</button><button data-v="16:9">16:9</button></div>
     <p class="hint" id="recres"></p>
+    <div class="row recbg"><span>Fondo</span>
+      <div class="bgsw" data-rk="bg">
+        <button data-v="auto" title="Color del escenario"></button>
+        <button data-v="niebla" title="Niebla"></button>
+        <button data-v="arena" title="Arena"></button>
+        <button data-v="salvia" title="Salvia"></button>
+        <button data-v="oceano" title="Océano"></button>
+        <button data-v="grafito" title="Grafito"></button>
+        <button data-v="blur" title="Desenfoque del contenido (solo pantalla)"></button>
+        <button data-v="image" title="Tu imagen…"><svg><use href="#i-plus"/></svg></button>
+      </div>
+      <input type="file" id="recbgfile" accept="image/*" hidden>
+    </div>
   </div>
   <div class="sec">
     <div class="row"><span>Zoom automático</span><div class="seg small" data-rk="zoom"><button data-v="1">No</button><button data-v="1.5">Suave</button><button data-v="2">Intenso</button></div></div>
     <label class="row"><span>Micrófono</span><input type="checkbox" class="switch" data-rk="mic"></label>
     <label class="row"><span>Cámara</span><input type="checkbox" class="switch" data-rk="cam"></label>
+    <label class="row" title="Muestra en el video lo que escribes y los atajos. En contraseñas solo se ve •"><span>Teclas en pantalla</span><input type="checkbox" class="switch" data-rk="keys"></label>
   </div>
   <div class="sec"><button class="rec-go" id="recgo"><i></i>Grabar</button></div>
 </div>
 
-<div id="recframe" hidden><span></span></div>
+<div id="recframe" hidden><span></span><div id="keyhud" aria-hidden="true"></div></div>
 <div id="cambubble" hidden title="Arrastra para mover · rueda para cambiar el tamaño"><video muted playsinline autoplay></video></div>
 
 <div id="recdone" hidden>
-  <div class="rd-preview"><video playsinline preload="auto"></video></div>
+  <div class="rd-preview" title="Arrastra el video a Finder o a otra app"><video playsinline preload="auto" draggable="true"></video></div>
   <div class="rd-trim">
     <canvas class="rd-strip"></canvas>
     <i class="rd-dim l"></i><i class="rd-dim r"></i>
+    <div class="rd-layer"></div>
     <div class="rd-range"><i class="rd-h l"></i><i class="rd-h r"></i></div>
     <i class="rd-head"></i>
   </div>
   <div class="rd-bar">
     <button class="rd-play" title="Reproducir (espacio)"><svg><use href="#i-pause"/></svg></button>
+    <button class="rd-tool" data-a="cut" title="Cortar un tramo (C) · entre marcadores si los hay"><svg><use href="#i-scissors"/></svg></button>
+    <button class="rd-tool" data-a="speed" title="Acelerar 4× las pausas sin actividad" hidden><svg><use href="#i-ff"/></svg></button>
     <span class="rd-time"></span>
     <span class="rd-sp"></span>
     <button class="rd-btn" data-a="discard">Descartar</button>
+    <button class="rd-btn rd-ic" data-a="share" title="Compartir y copiar"><svg><use href="#i-share"/></svg></button>
     <button class="rd-btn" data-a="gif">GIF</button>
     <button class="rd-btn primary" data-a="save">Guardar video</button>
   </div>
