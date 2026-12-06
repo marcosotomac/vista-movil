@@ -1108,6 +1108,8 @@ body.dropping .drop-zone { display: grid; }
 .ss-main { flex: 1; min-height: 0; display: flex; }
 .ss-stage { flex: 1; min-width: 0; display: grid; place-items: center; padding: 18px; background: var(--field); overflow: auto; }
 #shotcanvas { max-width: 100%; max-height: 62vh; width: auto; height: auto; border-radius: 8px; box-shadow: 0 4px 18px rgba(0, 0, 0, .14); touch-action: none; }
+.ss-side .seg { display: flex; }
+.ss-side .seg button { flex: 1 1 auto; min-width: 0; padding-inline: 5px; }
 .ss-side { width: 256px; flex: none; padding: 14px; border-left: .5px solid var(--line); display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
 .ss-grp .sec-title { margin: 0 0 8px; }
 .ss-grp .row { margin-bottom: 8px; }

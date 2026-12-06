@@ -4,7 +4,7 @@ import { attachConsole, addLog, logNav, initConsole } from './console-panel.js';
 import { initOverlay, attachOverlay, destroyOverlay, overlayScroll, overlayRelayout, overlayFrameReady, toggleOverlay } from './overlay.js';
 import { createKeyHud, KEY_HOLD } from './keyhud.js';
 import { initAnnotate, setDrawing, toggleDrawing, isDrawing, rehost, undo as undoDrawing, placeBar } from './annotate.js';
-import { BG_PRESETS, presetCss, getBgImage, setBgImage, renderBackground } from './recbg.js';
+import { BG_PRESETS, presetCss, getBgImage, setBgImage, renderBackground, warmThumbs } from './recbg.js';
 import { parseFmp4, writeMp4, originOf, durationOf, videoTrackOf, decoderConfig, videoSamples } from './mp4.js';
 import { SPEED, detectIdle, segmentsOf, outDuration, needsRender, cutAround, addCut, zoomAt, zoomCrop } from './timeline.js';
 import { initTakes, toggleTakes, onTakeEvent, takeFrameReady, isTakeRecording, isTakePlaying, stopTakeRec, stopTakePlay, runTakeForBatch, getTakes, playTake } from './takes.js';
@@ -1048,11 +1048,18 @@ async function shoot(p, withFrame, copy) {
   }
 }
 
+// En escritorio el bisel del simulador no aporta: se captura solo la pantalla y el estudio dibuja
+// una ventana de macOS o una MacBook a la densidad real de la captura
+const deskOf = (p, bmp) => p.os === 'desktop'
+  ? { host: hostOf(p.url || S.url).replace(/^www\./, ''), mac: /macbook/.test(p.deviceId), k: bmp.width / Math.max(1, p.L.vw) }
+  : null;
+
 async function openCaptureStudio(p, withFrame = true) {
-  const blob = await capturePane(p, withFrame);
+  const desk = p.os === 'desktop';
+  const blob = await capturePane(p, withFrame && !desk);
   if (!blob) return;
   const bmp = await createImageBitmap(blob);
-  openShotStudio({ bmp, name: fileName(p.deviceId + '-estudio'), hasFrame: withFrame && S.frame, isFullPage: false });
+  openShotStudio({ bmp, name: fileName(p.deviceId + '-estudio'), hasFrame: withFrame && S.frame && !desk, isFullPage: false, desk: deskOf(p, bmp) });
 }
 
 let fsWaiter = null;
@@ -1141,7 +1148,7 @@ async function captureFullPage(p) {
     }
 
     const bmp = stitched.transferToImageBitmap();
-    openShotStudio({ bmp, name: fileName(p.deviceId + '-completa'), hasFrame: false, isFullPage: true });
+    openShotStudio({ bmp, name: fileName(p.deviceId + '-completa'), hasFrame: false, isFullPage: true, desk: deskOf(p, bmp) });
   } catch (err) {
     toast('No se pudo capturar la página completa: ' + (err?.message || err));
   } finally {
@@ -1363,6 +1370,13 @@ function fillBgSwatches() {
       box.insertBefore(b, before);
     }
   }
+  // muestras exactas (pintadas con el mismo generador) en cuanto están listas
+  warmThumbs().then(() => {
+    for (const b of $$('.bgsw button')) {
+      const id = b.dataset.v || b.dataset.sbg;
+      if (BG_PRESETS[id]) b.style.setProperty('--sw', presetCss(id));
+    }
+  });
 }
 
 function initRecSetup() {

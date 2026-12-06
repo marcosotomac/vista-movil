@@ -31,7 +31,7 @@ Guía técnica para agentes de código que trabajen en este repositorio.
 | `gif-worker.js` | Generador de GIF animado en worker desde muestras decodificadas. |
 | `takes.js` | Tomas repetibles, persistencia segura (nunca guarda contraseñas en claro), reproducción cross-device y exportación a Playwright `.spec.ts` / JSON. |
 | `batch.js` | Grabación en lote multi-dispositivo/tema/idioma reutilizando una sola autorización de `getDisplayMedia`. |
-| `shot-studio.js`, `overlay.js`, `annotate.js` | Estudio de capturas HD, comparador Antes/Después (cortina interactiva) y anotación en vivo. |
+| `shot-studio.js`, `overlay.js`, `annotate.js` | Estudio de capturas HD, comparador Antes/Después (cortina interactiva) y anotación en vivo. El estudio pinta el objeto plano (marco + captura + anotaciones) y, con perspectiva, lo proyecta con WebGL2 (`glProject`); el puntero vuelve a coordenadas de la captura con la homografía inversa (`lastMap`). En escritorio recibe la captura sin bisel (`desk`) y dibuja la ventana o la MacBook. |
 | `push-sim.js`, `xray.js`, `palette.js`, `console-panel.js`, `ui.js` | Simulador Push iOS/Android, capas X-Ray, paleta `⌘K`, consola de iframe y utilidades DOM/toast. |
 
 ## Verificación obligatoria tras cambios

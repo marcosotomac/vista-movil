@@ -1,7 +1,7 @@
 // Estudio rápido de capturas (estilo CleanShot X / Xnapper): fondos de estudio, proporciones
 // sociales, padding, esquinas, sombra y anotaciones vectoriales (pines ①②③, flechas, marcos y blur).
 import { $, $$, toast } from './ui.js';
-import { BG_PRESETS, presetCss, getBgImage, renderBackground } from './recbg.js';
+import { BG_PRESETS, presetCss, presetThumb, getBgImage, renderBackground } from './recbg.js';
 
 const RATIOS = { auto: null, '16:9': [16, 9], '4:5': [4, 5], '1:1': [1, 1] };
 
@@ -14,7 +14,9 @@ let bgCache = null; // { key, bmp }
 let bgThumb = null;
 let prevFocus = null;
 let state = {
-  bg: 'oceano',
+  bg: 'web',
+  frame: 'window',
+  tilt: 'flat',
   ratio: 'auto',
   pad: 56,
   rad: 24,
@@ -26,7 +28,10 @@ let state = {
 };
 let drag = null;
 let draggingSplit = false;
-let lastImgRect = { x: 0, y: 0, w: 1, h: 1, cw: 1, ch: 1 };
+let lastMap = null; // { inv: homografía inversa lienzo → captura normalizada, cw, ch }
+let deskInfo = null; // captura de escritorio: { host, k, bar, barDark } para dibujar la ventana o la MacBook
+let srcHasFrame = false;
+let webBg = 'cintas';
 
 export const isShotStudioOpen = () => open;
 
@@ -96,6 +101,8 @@ export function initShotStudio() {
       return;
     }
     if (b.dataset.sratio) { state.ratio = b.dataset.sratio; invalidateBg(); reflectUi(); redraw(); return; }
+    if (b.dataset.sframe) { state.frame = b.dataset.sframe; frameChosen = true; reflectUi(); redraw(); return; }
+    if (b.dataset.stilt) { state.tilt = b.dataset.stilt; reflectUi(); redraw(); return; }
     if (b.dataset.stool) { state.tool = b.dataset.stool; reflectUi(); return; }
     if (b.dataset.scol) { state.color = b.dataset.scol; reflectUi(); return; }
   });
@@ -117,13 +124,12 @@ export function initShotStudio() {
   });
 
   const toNorm = (e) => {
+    if (!lastMap) return { x: -1, y: -1 };
     const r = cv.getBoundingClientRect();
-    const cx = ((e.clientX - r.left) / Math.max(1, r.width)) * lastImgRect.cw;
-    const cy = ((e.clientY - r.top) / Math.max(1, r.height)) * lastImgRect.ch;
-    return {
-      x: (cx - lastImgRect.x) / Math.max(1, lastImgRect.w),
-      y: (cy - lastImgRect.y) / Math.max(1, lastImgRect.h),
-    };
+    const cx = ((e.clientX - r.left) / Math.max(1, r.width)) * lastMap.cw;
+    const cy = ((e.clientY - r.top) / Math.max(1, r.height)) * lastMap.ch;
+    const m = lastMap.inv, w = m[6] * cx + m[7] * cy + m[8];
+    return { x: (m[0] * cx + m[1] * cy + m[2]) / w, y: (m[3] * cx + m[4] * cy + m[5]) / w };
   };
 
   cv.addEventListener('pointerdown', (e) => {
@@ -186,7 +192,8 @@ function invalidateBg() {
   bgCache = null;
 }
 
-export function openShotStudio({ bmp, name = 'captura.png', hasFrame = true, isFullPage = false }) {
+let frameChosen = false;
+export function openShotStudio({ bmp, name = 'captura.png', hasFrame = true, isFullPage = false, desk = null }) {
   cmpSeq++;
   srcBmp?.close();
   srcBmp = bmp;
@@ -198,6 +205,15 @@ export function openShotStudio({ bmp, name = 'captura.png', hasFrame = true, isF
   state.pad = isFullPage ? 40 : 56;
   state.rad = hasFrame ? 0 : 28;
   state.shadow = true;
+  srcHasFrame = hasFrame;
+  // la captura de escritorio llega sin el bisel del simulador: el marco se dibuja aquí
+  const info = analyzeShot(bmp);
+  webBg = webPreset(info.picks);
+  deskInfo = desk ? { ...desk, bar: info.bar, barDark: info.barDark } : null;
+  if (desk && !frameChosen) state.frame = desk.mac ? 'macbook' : 'window';
+  if (isFullPage && desk && state.frame === 'macbook') state.frame = 'window';
+  lastMap = null;
+  if (typeof webBg === 'object') presetThumb(webBg).then(() => { if (open) reflectUi(); });
   state.tool = 'pin';
   state.split = 0.5;
   invalidateBg();
@@ -245,10 +261,16 @@ function reflectUi() {
   for (const b of $$('[data-sbg]', modal)) {
     const v = b.dataset.sbg;
     if (BG_PRESETS[v]) b.style.setProperty('--sw', presetCss(v));
+    else if (v === 'web') b.style.setProperty('--sw', presetCss(webBg));
     else if (v === 'image') { b.classList.toggle('has', !!bgThumb); b.style.setProperty('--sw', bgThumb ? `url("${bgThumb}")` : ''); }
     b.classList.toggle('on', v === state.bg);
   }
   for (const b of $$('[data-sratio]', modal)) b.classList.toggle('on', b.dataset.sratio === state.ratio);
+  for (const b of $$('[data-sframe]', modal)) b.classList.toggle('on', b.dataset.sframe === state.frame);
+  for (const b of $$('[data-stilt]', modal)) b.classList.toggle('on', b.dataset.stilt === state.tilt);
+  $('.ss-frame', modal).hidden = !deskInfo;
+  // las esquinas solo aplican a la captura sin marco
+  $('[data-sk="rad"]', modal).closest('label').hidden = !!deskInfo && state.frame !== 'none';
   for (const b of $$('[data-stool]', modal)) b.classList.toggle('on', b.dataset.stool === state.tool);
   for (const b of $$('[data-scol]', modal)) b.classList.toggle('on', b.dataset.scol === state.color);
   $('[data-sk="pad"]', modal).value = state.pad;
@@ -260,11 +282,401 @@ function reflectUi() {
   $('#shotcanvas').style.cursor = state.tool === 'none' ? 'default' : 'crosshair';
 }
 
-function computeLayout(imgW, imgH, st = state) {
-  // padding proporcional al lado menor para que funcione igual en 1x, 2x y página completa
-  const unit = Math.min(imgW, imgH) / 600;
+/* ---------- paleta de la propia web (fondo «Web») y color de la barra de la ventana ---------- */
+const hsl2hex = (h, s, l) => {
+  const f = (n) => {
+    const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l);
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
+  };
+  return '#' + f(0) + f(8) + f(4);
+};
+const rgb2hsl = (r, g, b) => {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (!d) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h / 6, s, l];
+};
+
+// Lee la captura en pequeño: tonos dominantes con saturación (los grises no cuentan) y el color
+// de la franja superior, que Safari usa para teñir su barra
+function analyzeShot(bmp) {
+  const n = 72, k = Math.min(1, n / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+  const c = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  c.drawImage(bmp, 0, 0, w, h);
+  const d = c.getImageData(0, 0, w, h).data;
+  const bins = Array.from({ length: 18 }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+  for (let i = 0; i < d.length; i += 4) {
+    const [H, S, L] = rgb2hsl(d[i], d[i + 1], d[i + 2]);
+    if (S < 0.3 || L < 0.16 || L > 0.88) continue;
+    const bi = bins[Math.floor(H * 18) % 18], wt = S * S;
+    bi.w += wt; bi.r += d[i] * wt; bi.g += d[i + 1] * wt; bi.b += d[i + 2] * wt;
+  }
+  const picks = bins.filter((b) => b.w > w * h * 0.0015).sort((a, b) => b.w - a.w).slice(0, 3)
+    .map((b) => rgb2hsl(b.r / b.w, b.g / b.w, b.b / b.w));
+  // franja superior: si es pareja, la barra toma ese color
+  const fh = Math.max(1, Math.round(h * 0.012));
+  const top = c.getImageData(0, 0, w, fh).data;
+  let r = 0, g = 0, b = 0, q = 0, varc = 0;
+  for (let i = 0; i < top.length; i += 4) { r += top[i]; g += top[i + 1]; b += top[i + 2]; q++; }
+  r /= q; g /= q; b /= q;
+  for (let i = 0; i < top.length; i += 4) varc += Math.abs(top[i] - r) + Math.abs(top[i + 1] - g) + Math.abs(top[i + 2] - b);
+  const even = varc / q < 24;
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const bar = even ? `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})` : (lum < 0.5 ? '#2a2a2d' : '#f4f4f6');
+  return { picks, bar, barDark: lum < 0.5 };
+}
+
+// Fondo «Web»: cintas de luz con los colores de la página (completa con tonos vecinos si hay pocos)
+function webPreset(picks) {
+  if (!picks.length) return 'cintas';
+  const p = picks.map(([h, s]) => [h, Math.min(0.92, Math.max(0.6, s * 1.15))]);
+  while (p.length < 3) p.push([(p[0][0] + (p.length === 1 ? 0.08 : 0.92)) % 1, p[0][1]]);
+  const tone = ([h, s], l) => hsl2hex(h, s, l);
+  const [a, b, c] = p;
+  return {
+    name: 'Web', kind: 'waves', base: [hsl2hex(a[0], 0.5, 0.09), hsl2hex(c[0], 0.45, 0.13)],
+    cols: [[tone(a, 0.42), tone(b, 0.55)], [tone(b, 0.5), tone(a, 0.62)], [tone(c, 0.48), tone(a, 0.4)], [tone(a, 0.66), tone(c, 0.56)], [tone(b, 0.62), tone(c, 0.7)]],
+  };
+}
+
+/* ---------- marcos: ventana de macOS y MacBook ---------- */
+// Geometría en píxeles de la captura (k = píxeles por píxel CSS del dispositivo)
+function frameGeo(w, h, frame, k) {
+  if (frame === 'window') {
+    const T = Math.round(52 * k);
+    return { ow: w, oh: h + T, sx: 0, sy: T, sr: [0, 0, 14 * k, 14 * k] };
+  }
+  if (frame === 'macbook') {
+    const rim = 3 * k, side = 17 * k, top = 19 * k, chin = 24 * k, hinge = 10 * k, base = 24 * k;
+    const MB = Math.round(37 * k), T = Math.round(52 * k);
+    const lidW = w + 2 * (rim + side), lidH = h + 2 * rim + top + chin, baseW = lidW * 1.085;
+    const lidX = (baseW - lidW) / 2, sx = lidX + rim + side, sy = rim + top;
+    // la web queda bajo la barra de menús y la de Safari; lo que no cabe se recorta abajo
+    const page = { x: sx, y: sy + MB + T, clipH: h - MB - T };
+    return { ow: baseW, oh: lidH + hinge + base, sx, sy, sr: [10 * k, 10 * k, 0, 0], lidX, lidW, lidH, rim, top, hinge, base, MB, T, page };
+  }
+  return { ow: w, oh: h, sx: 0, sy: 0, sr: null };
+}
+
+// Barra de Safari (semáforo, atrás/adelante y dirección con candado), en coordenadas locales
+function drawToolbar(c, w, T, k, desk) {
+  const dark = desk.barDark;
+  c.fillStyle = desk.bar;
+  c.fillRect(0, 0, w, T);
+  c.fillStyle = dark ? 'rgba(0, 0, 0, .5)' : 'rgba(0, 0, 0, .11)';
+  c.fillRect(0, T - k, w, k);
+  [['#ff5f57', '#e0443e'], ['#febc2e', '#dea123'], ['#28c840', '#1aab29']].forEach(([f, s], i) => {
+    c.beginPath();
+    c.arc((20 + i * 20) * k, T / 2, 6 * k, 0, Math.PI * 2);
+    c.fillStyle = f;
+    c.fill();
+    c.lineWidth = 0.5 * k;
+    c.strokeStyle = s;
+    c.stroke();
+  });
+  c.strokeStyle = dark ? 'rgba(255, 255, 255, .55)' : 'rgba(0, 0, 0, .45)';
+  c.lineWidth = 1.6 * k;
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  for (const [x, dir] of [[96, -1], [122, 1]]) {
+    c.beginPath();
+    c.moveTo((x - dir * 3) * k, T / 2 - 6 * k);
+    c.lineTo((x + dir * 3) * k, T / 2);
+    c.lineTo((x - dir * 3) * k, T / 2 + 6 * k);
+    c.stroke();
+  }
+  const pw = Math.min(w * 0.44, 560 * k), ph = 30 * k, px = (w - pw) / 2, py = (T - ph) / 2;
+  c.beginPath();
+  c.roundRect(px, py, pw, ph, 9 * k);
+  c.fillStyle = dark ? 'rgba(255, 255, 255, .1)' : 'rgba(0, 0, 0, .055)';
+  c.fill();
+  c.font = `500 ${13 * k}px -apple-system, "SF Pro Text", system-ui, sans-serif`;
+  c.textBaseline = 'middle';
+  c.textAlign = 'left';
+  const host = desk.host || '';
+  const tw = c.measureText(host).width, lw = 9 * k, gap = 6 * k;
+  const x0 = w / 2 - (tw + lw + gap) / 2, cy = T / 2;
+  c.fillStyle = dark ? 'rgba(255, 255, 255, .62)' : 'rgba(0, 0, 0, .5)';
+  c.beginPath();
+  c.roundRect(x0, cy - 1.5 * k, lw, 7 * k, 1.6 * k);
+  c.fill();
+  c.beginPath();
+  c.lineWidth = 1.4 * k;
+  c.strokeStyle = c.fillStyle;
+  c.arc(x0 + lw / 2, cy - 1.5 * k, 2.9 * k, Math.PI, 0);
+  c.stroke();
+  c.fillStyle = dark ? 'rgba(255, 255, 255, .88)' : 'rgba(0, 0, 0, .82)';
+  c.fillText(host, x0 + lw + gap, cy + 0.5 * k);
+}
+
+function drawWindow(c, geo, bmp, k, desk) {
+  const { ow: w, oh, sy: T } = geo, R = 14 * k;
+  c.save();
+  c.beginPath();
+  c.roundRect(0, 0, w, oh, R);
+  c.clip();
+  c.drawImage(bmp, 0, T);
+  drawToolbar(c, w, T, k, desk);
+  c.restore();
+  // filo exterior, como el de las ventanas de macOS
+  c.beginPath();
+  c.roundRect(k / 2, k / 2, w - k, oh - k, R);
+  c.lineWidth = k;
+  c.strokeStyle = desk.barDark ? 'rgba(255, 255, 255, .16)' : 'rgba(0, 0, 0, .16)';
+  c.stroke();
+}
+
+// Barra de menús de macOS con el notch de la cámara al centro (MacBook Pro / Air recientes)
+function drawMenubar(c, w, MB, k) {
+  c.fillStyle = '#151517';
+  c.fillRect(0, 0, w, MB);
+  c.textBaseline = 'middle';
+  c.textAlign = 'left';
+  const cy = MB / 2 + 0.5 * k;
+  let x = 22 * k;
+  ['Safari', 'Archivo', 'Edición', 'Visualización', 'Historial', 'Marcadores', 'Ventana', 'Ayuda'].forEach((t, i) => {
+    c.font = `${i ? 500 : 700} ${13.5 * k}px -apple-system, "SF Pro Text", system-ui, sans-serif`;
+    c.fillStyle = 'rgba(255, 255, 255, .92)';
+    c.fillText(t, x, cy);
+    x += c.measureText(t).width + 20 * k;
+  });
+  // derecha: Wi-Fi, batería y la hora
+  c.font = `500 ${13.5 * k}px -apple-system, "SF Pro Text", system-ui, sans-serif`;
+  c.textAlign = 'right';
+  const clock = 'sáb 6 dic  9:41';
+  const xr = w - 18 * k;
+  c.fillText(clock, xr, cy);
+  let xi = xr - c.measureText(clock).width - 18 * k;
+  // batería
+  c.lineWidth = 1.1 * k;
+  c.strokeStyle = 'rgba(255, 255, 255, .55)';
+  c.beginPath();
+  c.roundRect(xi - 25 * k, MB / 2 - 5.5 * k, 23 * k, 11 * k, 3.2 * k);
+  c.stroke();
+  c.fillStyle = 'rgba(255, 255, 255, .92)';
+  c.beginPath();
+  c.roundRect(xi - 23.3 * k, MB / 2 - 3.8 * k, 16 * k, 7.6 * k, 1.8 * k);
+  c.fill();
+  c.fillStyle = 'rgba(255, 255, 255, .55)';
+  c.beginPath();
+  c.roundRect(xi - 1.2 * k, MB / 2 - 2 * k, 1.6 * k, 4 * k, 0.8 * k);
+  c.fill();
+  // Wi-Fi: tres arcos y un punto
+  xi -= 48 * k;
+  const wy = MB / 2 + 5 * k;
+  c.strokeStyle = 'rgba(255, 255, 255, .92)';
+  c.lineWidth = 1.7 * k;
+  c.lineCap = 'round';
+  for (const r of [10.5, 6.8, 3.2]) {
+    c.beginPath();
+    c.arc(xi, wy, r * k, Math.PI * 1.25, Math.PI * 1.75);
+    c.stroke();
+  }
+  // notch con la cámara
+  const nw = w * 0.125, nr = 9 * k;
+  c.fillStyle = '#000';
+  c.beginPath();
+  c.roundRect(w / 2 - nw / 2, -1, nw, MB + 1, [0, 0, nr, nr]);
+  c.fill();
+  c.beginPath();
+  c.arc(w / 2, MB * 0.42, 3 * k, 0, Math.PI * 2);
+  c.fillStyle = '#16171b';
+  c.fill();
+  c.beginPath();
+  c.arc(w / 2, MB * 0.42, 1.3 * k, 0, Math.PI * 2);
+  c.fillStyle = '#25304c';
+  c.fill();
+}
+
+function drawMacbook(c, geo, bmp, k, desk) {
+  const { lidX: lx, lidW, lidH, rim, hinge, base, ow, MB, T } = geo;
+  const W = bmp.width, H = bmp.height;
+  // base de aluminio con la ranura para el dedo
+  const y0 = lidH + hinge;
+  c.beginPath();
+  c.roundRect(0, y0, ow, base, [2 * k, 2 * k, base * 0.7, base * 0.7]);
+  c.fillStyle = linearG(c, 0, y0, 0, y0 + base, [[0, '#eceef0'], [0.28, '#d3d5d8'], [0.8, '#a4a6aa'], [1, '#7c7e82']]);
+  c.fill();
+  c.fillStyle = 'rgba(255, 255, 255, .9)';
+  c.fillRect(base * 0.2, y0, ow - base * 0.4, Math.max(1, 0.8 * k));
+  const nw = lidW * 0.15, nh = base * 0.42;
+  c.beginPath();
+  c.roundRect(ow / 2 - nw / 2, y0, nw, nh, [0, 0, nh, nh]);
+  c.fillStyle = linearG(c, 0, y0, 0, y0 + nh, [[0, '#8e9094'], [1, '#c3c5c8']]);
+  c.fill();
+  // bisagra
+  c.beginPath();
+  c.roundRect(lx + lidW * 0.03, lidH - 2 * k, lidW * 0.94, hinge + 2 * k, [0, 0, 3 * k, 3 * k]);
+  c.fillStyle = linearG(c, 0, lidH, 0, lidH + hinge, [[0, '#3b3c40'], [1, '#121214']]);
+  c.fill();
+  // tapa: canto de aluminio + vidrio negro
+  c.beginPath();
+  c.roundRect(lx, 0, lidW, lidH, [22 * k, 22 * k, 8 * k, 8 * k]);
+  c.fillStyle = linearG(c, 0, 0, 0, lidH, [[0, '#c4c6ca'], [1, '#8a8c90']]);
+  c.fill();
+  c.beginPath();
+  c.roundRect(lx + rim, rim, lidW - 2 * rim, lidH - 2 * rim, [19 * k, 19 * k, 6 * k, 6 * k]);
+  c.fillStyle = '#0b0b0c';
+  c.fill();
+  // pantalla: barra de menús, Safari maximizado y la web (se recorta abajo lo que no cabe, como en la Mac real)
+  c.save();
+  c.beginPath();
+  c.roundRect(geo.sx, geo.sy, W, H, geo.sr);
+  c.clip();
+  c.translate(geo.sx, geo.sy);
+  c.drawImage(bmp, 0, 0, W, H - MB - T, 0, MB + T, W, H - MB - T);
+  c.save();
+  c.translate(0, MB);
+  drawToolbar(c, W, T, k, desk);
+  c.restore();
+  drawMenubar(c, W, MB, k);
+  c.restore();
+  // brillo del vidrio
+  c.save();
+  c.beginPath();
+  c.roundRect(lx + rim, rim, lidW - 2 * rim, lidH - 2 * rim, [19 * k, 19 * k, 6 * k, 6 * k]);
+  c.clip();
+  c.fillStyle = linearG(c, lx, 0, lx + lidW * 0.55, lidH, [[0, 'rgba(255,255,255,.07)'], [0.5, 'rgba(255,255,255,.02)'], [0.5001, 'rgba(255,255,255,0)'], [1, 'rgba(255,255,255,0)']]);
+  c.fillRect(lx, 0, lidW, lidH);
+  c.restore();
+}
+
+const linearG = (c, x0, y0, x1, y1, stops) => {
+  const g = c.createLinearGradient(x0, y0, x1, y1);
+  for (const [t, col] of stops) g.addColorStop(t, col);
+  return g;
+};
+
+/* ---------- perspectiva ---------- */
+const TILTS = {
+  flat: null,
+  left: { rx: 7, ry: 20, rz: -1.5 },
+  right: { rx: 7, ry: -20, rz: 1.5 },
+  top: { rx: 34, ry: 0, rz: -9 },
+  // la MacBook va de pie: con mucha inclinación la base quedaría en el mismo plano que la tapa
+  topMac: { rx: 16, ry: -6, rz: -5 },
+};
+
+// Proyecta las esquinas del objeto (centrado en el origen) con una cámara a distancia D
+function projector(tilt, ow, oh) {
+  const t = TILTS[tilt];
+  const D = 2.6 * Math.max(ow, oh);
+  const rad = Math.PI / 180;
+  const [ax, ay, az] = t ? [t.rx * rad, t.ry * rad, t.rz * rad] : [0, 0, 0];
+  const P = (x, y) => {
+    let X = x - ow / 2, Y = y - oh / 2, Z = 0;
+    // giro en el plano, luego inclinación hacia atrás y por último el giro lateral
+    [X, Y] = [X * Math.cos(az) - Y * Math.sin(az), X * Math.sin(az) + Y * Math.cos(az)];
+    [Y, Z] = [Y * Math.cos(ax) - Z * Math.sin(ax), Y * Math.sin(ax) + Z * Math.cos(ax)];
+    [X, Z] = [X * Math.cos(ay) + Z * Math.sin(ay), -X * Math.sin(ay) + Z * Math.cos(ay)];
+    const s = D / (D - Z);
+    return [X * s, Y * s, (D - Z) / D];
+  };
+  const cs = [P(0, 0), P(ow, 0), P(ow, oh), P(0, oh)];
+  const minX = Math.min(...cs.map((q) => q[0])), minY = Math.min(...cs.map((q) => q[1]));
+  const maxX = Math.max(...cs.map((q) => q[0])), maxY = Math.max(...cs.map((q) => q[1]));
+  return {
+    flat: !t, bw: maxX - minX, bh: maxY - minY,
+    // punto del objeto → bbox proyectado (misma unidad que el objeto) y su w de recorte
+    map: (x, y) => { const q = P(x, y); return [q[0] - minX, q[1] - minY, q[2]]; },
+  };
+}
+
+// Homografía del cuadrado unidad a un cuadrilátero (Heckbert) y su inversa: para llevar el puntero
+// del lienzo a coordenadas normalizadas de la captura, con o sin perspectiva
+function squareToQuad(q) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2;
+  const sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  let g = 0, h = 0;
+  if (Math.abs(sx) > 1e-9 || Math.abs(sy) > 1e-9) {
+    const den = dx1 * dy2 - dx2 * dy1;
+    g = (sx * dy2 - dx2 * sy) / den;
+    h = (dx1 * sy - sx * dy1) / den;
+  }
+  return [x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h, 1];
+}
+function invert3(m) {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+}
+
+// WebGL2: dibuja el objeto con perspectiva real (texturizado correcto, mipmaps y anisotropía)
+let gl3 = null;
+function glProject(src, outW, outH, quad, sheen) {
+  if (!gl3) {
+    const cv = new OffscreenCanvas(2, 2);
+    const gl = cv.getContext('webgl2', { premultipliedAlpha: true, antialias: true, alpha: true });
+    if (!gl) return null;
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+    const pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, `#version 300 es
+in vec2 p; in float w; in vec2 uv; uniform vec2 sz; out vec2 v;
+void main(){ v = uv; gl_Position = vec4((p.x / sz.x * 2.0 - 1.0) * w, (1.0 - p.y / sz.y * 2.0) * w, 0.0, w); }`));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float; in vec2 v; uniform sampler2D t; uniform float sheen; out vec4 o;
+void main(){ vec4 c = texture(t, v);
+  float s = sheen * smoothstep(0.75, 0.0, v.x * 0.7 + v.y * 0.9);
+  o = vec4(c.rgb + (c.a - c.rgb) * s, c.a); }`));
+    gl.linkProgram(pr);
+    const an = gl.getExtension('EXT_texture_filter_anisotropic');
+    gl3 = { cv, gl, pr, an, buf: gl.createBuffer(), tex: gl.createTexture() };
+  }
+  const { cv, gl, pr, an, buf, tex } = gl3;
+  cv.width = outW; cv.height = outH;
+  gl.viewport(0, 0, outW, outH);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(pr);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  const uv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const order = [0, 1, 2, 0, 2, 3];
+  const data = new Float32Array(order.flatMap((i) => [quad[i][0], quad[i][1], quad[i][2], ...uv[i]]));
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+  const at = (n, size, off) => { const l = gl.getAttribLocation(pr, n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 20, off); };
+  at('p', 2, 0); at('w', 1, 8); at('uv', 2, 12);
+  gl.uniform2f(gl.getUniformLocation(pr, 'sz'), outW, outH);
+  gl.uniform1f(gl.getUniformLocation(pr, 'sheen'), sheen);
+  gl.uniform1i(gl.getUniformLocation(pr, 't'), 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+  return cv.transferToImageBitmap();
+}
+
+// Sombra realista en tres capas (ambiente, principal y de contacto) que sigue la silueta del objeto:
+// se dibuja el objeto fuera del lienzo y solo cae su sombra dentro
+function castShadow(g, img, x, y, w, h, lift) {
+  const off = g.canvas.width + w + 100;
+  const layers = [[0.075, 0.05 * lift, 0.3], [0.024, 0.016 * lift, 0.22], [0.006, 0.003 * lift, 0.3]];
+  for (const [b, oy, a] of layers) {
+    g.save();
+    g.shadowColor = `rgba(0, 0, 0, ${a})`;
+    g.shadowBlur = Math.max(2, b * w);
+    g.shadowOffsetX = off;
+    g.shadowOffsetY = oy * w;
+    g.drawImage(img, x - off, y, w, h);
+    g.restore();
+  }
+}
+
+function computeLayout(objW, objH, st = state) {
+  // margen proporcional al lado menor para que funcione igual en 1x, 2x y página completa
+  const unit = Math.min(objW, objH) / 600;
   const pad = Math.round(st.pad * Math.max(0.75, unit));
-  let cw = imgW + pad * 2, ch = imgH + pad * 2;
+  let cw = objW + pad * 2, ch = objH + pad * 2;
   const rat = RATIOS[st.ratio];
   if (rat) {
     const want = rat[0] / rat[1];
@@ -275,10 +687,8 @@ function computeLayout(imgW, imgH, st = state) {
   const scale = Math.min(1, maxSide / Math.max(cw, ch));
   cw = Math.max(2, Math.round(cw * scale));
   ch = Math.max(2, Math.round(ch * scale));
-  const w = Math.round(imgW * scale), h = Math.round(imgH * scale);
-  const x = Math.round((cw - w) / 2), y = Math.round((ch - h) / 2);
-  const rad = Math.round(st.rad * Math.max(0.75, unit) * scale);
-  return { cw, ch, x, y, w, h, rad };
+  const w = objW * scale, h = objH * scale;
+  return { cw, ch, x: (cw - w) / 2, y: (ch - h) / 2, w, h, scale };
 }
 
 let renderSeq = 0;
@@ -287,21 +697,28 @@ async function renderTo(cv, { forExport = false } = {}) {
   const myBmp = srcBmp;
   const myCmp = cmpBmp;
   const mySeq = forExport ? renderSeq : ++renderSeq;
-  const snap = { ...state, items: state.items.map((x) => ({ ...x })) };
-  const L = computeLayout(myBmp.width, myBmp.height, snap);
+  const snap = { ...state, items: state.items.map((x) => ({ ...x })), drag: !forExport && drag ? { ...drag } : null };
+  const desk = deskInfo;
+  const frame = desk ? snap.frame : (srcHasFrame ? 'device' : 'none');
+  const k = desk?.k || Math.max(1, myBmp.width / 1000);
+  const geo = frameGeo(myBmp.width, myBmp.height, frame, k);
+  const pj = projector(frame === 'macbook' && snap.tilt === 'top' ? 'topMac' : snap.tilt, geo.ow, geo.oh);
+  const L = computeLayout(pj.bw, pj.bh, snap);
   const prevScale = forExport ? 1 : Math.min(1, 1400 / Math.max(L.cw, L.ch));
   const W = Math.max(2, Math.round(L.cw * prevScale));
   const H = Math.max(2, Math.round(L.ch * prevScale));
-  const rx = L.x * prevScale, ry = L.y * prevScale, rw = L.w * prevScale, rh = L.h * prevScale, rad = L.rad * prevScale;
+  const sc = L.scale * prevScale; // píxeles de la captura → píxeles del lienzo
+  const bx = L.x * prevScale, by = L.y * prevScale;
 
   // Preparar fondo (async) antes de tocar el canvas para evitar estados intermedios si se cierra/reabre
   let bgBmp = null;
-  if (BG_PRESETS[snap.bg] || snap.bg === 'image') {
-    const key = `${snap.bg}:${W}x${H}`;
+  const bgKind = snap.bg === 'web' ? webBg : snap.bg;
+  if (snap.bg === 'web' || BG_PRESETS[snap.bg] || snap.bg === 'image') {
+    const key = `${snap.bg}:${W}x${H}:${forExport ? 'g' : ''}`;
     if (bgCache && bgCache.key === key) {
       bgBmp = bgCache.bmp;
     } else {
-      const art = await renderBackground(snap.bg, W, H).catch(() => null);
+      const art = await renderBackground(bgKind, W, H, { grain: forExport }).catch(() => null);
       if (!open || srcBmp !== myBmp || (!forExport && mySeq !== renderSeq)) {
         if (art) { URL.revokeObjectURL(art.url); art.bitmap.close(); }
         return false;
@@ -316,13 +733,42 @@ async function renderTo(cv, { forExport = false } = {}) {
   }
   if (!open || srcBmp !== myBmp || cmpBmp !== myCmp || (!forExport && mySeq !== renderSeq)) return false;
 
+  // 1) Objeto plano (marco + captura + anotaciones) en su propio lienzo; con perspectiva se
+  //    pinta un 30 % más grande para que el borde cercano no pierda nitidez al proyectarse
+  const ss = pj.flat ? 1 : Math.min(1.3, 8192 / Math.max(geo.ow * sc, geo.oh * sc));
+  const os = sc * ss;
+  const obj = new OffscreenCanvas(Math.max(2, Math.ceil(geo.ow * os)), Math.max(2, Math.ceil(geo.oh * os)));
+  const c = obj.getContext('2d');
+  c.imageSmoothingQuality = 'high';
+  c.scale(os, os);
+  const unitSrc = Math.min(pj.bw, pj.bh) / 600;
+  const radSrc = frame === 'none' ? snap.rad * Math.max(0.75, unitSrc) : 0;
+  if (frame === 'window') drawWindow(c, geo, myBmp, k, desk);
+  else if (frame === 'macbook') drawMacbook(c, geo, myBmp, k, desk);
+  else {
+    c.save();
+    c.beginPath();
+    c.roundRect(0, 0, geo.ow, geo.oh, radSrc);
+    c.clip();
+    c.drawImage(myBmp, 0, 0);
+    c.restore();
+    if (frame === 'none') {
+      c.beginPath();
+      c.roundRect(k / 2, k / 2, geo.ow - k, geo.oh - k, Math.max(0, radSrc - k / 2));
+      c.lineWidth = k;
+      c.strokeStyle = 'rgba(255, 255, 255, .14)';
+      c.stroke();
+    }
+  }
+  const rx = geo.page?.x ?? geo.sx, ry = geo.page?.y ?? geo.sy, rw = myBmp.width, rh = myBmp.height;
+  const clip = geo.page ? [rx, ry, rw, geo.page.clipH, 0] : [rx, ry, rw, rh, geo.sr || radSrc];
+  paintOverlays(c, snap, myBmp, myCmp, rx, ry, rw, rh, clip, os);
+
+  // 2) Lienzo final
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const g = cv.getContext('2d');
   g.clearRect(0, 0, W, H);
   g.imageSmoothingQuality = 'high';
-  if (!forExport) lastImgRect = { x: rx, y: ry, w: rw, h: rh, cw: W, ch: H };
-
-  // 1) Fondo
   if (snap.bg === 'transparent') {
     if (!forExport) drawChecker(g, W, H);
   } else if (bgBmp) {
@@ -332,25 +778,33 @@ async function renderTo(cv, { forExport = false } = {}) {
     g.fillRect(0, 0, W, H);
   }
 
-  // 2) Sombra de estudio multicapa
-  if (snap.shadow && snap.pad > 0) {
-    g.save();
-    g.shadowColor = 'rgba(0, 0, 0, .34)';
-    g.shadowBlur = Math.max(16, rw * 0.085);
-    g.shadowOffsetY = Math.max(6, rw * 0.032);
-    g.beginPath();
-    g.roundRect(rx, ry, rw, rh, rad);
-    g.fillStyle = '#000';
-    g.fill();
-    g.restore();
+  let img = obj, ix = bx, iy = by, iw = geo.ow * sc, ih = geo.oh * sc;
+  const toCanvas = (x, y) => { const q = pj.map(x, y); return [bx + q[0] * sc, by + q[1] * sc, q[2]]; };
+  if (!pj.flat) {
+    const pw = Math.ceil(pj.bw * sc), ph = Math.ceil(pj.bh * sc);
+    const quad = [[0, 0], [geo.ow, 0], [geo.ow, geo.oh], [0, geo.oh]].map(([x, y]) => { const q = pj.map(x, y); return [q[0] * sc, q[1] * sc, q[2]]; });
+    const proj = glProject(obj, pw, ph, quad, 0.07);
+    if (proj) { img = proj; iw = pw; ih = ph; }
   }
+  if (snap.shadow && snap.pad > 0 && snap.bg !== 'transparent') castShadow(g, img, ix, iy, iw, ih, snap.tilt === 'top' ? 1.8 : 1);
+  else if (snap.shadow && snap.pad > 0) castShadow(g, img, ix, iy, iw, ih, 1);
+  g.drawImage(img, ix, iy, iw, ih);
+  if (img !== obj) img.close?.();
 
-  // 3) Imagen recortada con esquinas suaves + comparación Antes/Después + censuras internas (blur)
+  if (!forExport) {
+    const quad = [[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]].map(([x, y]) => toCanvas(x, y));
+    lastMap = { inv: invert3(squareToQuad(quad)), cw: W, ch: H };
+  }
+  return true;
+}
+
+// Comparación, censuras y anotaciones: se pintan sobre la captura en el objeto plano, así con
+// perspectiva quedan pegadas a la pantalla
+function paintOverlays(g, snap, myBmp, myCmp, rx, ry, rw, rh, clip, os) {
   g.save();
   g.beginPath();
-  g.roundRect(rx, ry, rw, rh, rad);
+  g.roundRect(...clip);
   g.clip();
-  g.drawImage(myBmp, rx, ry, rw, rh);
   if (myCmp) {
     const sx = rx + rw * snap.split;
     g.save();
@@ -369,7 +823,7 @@ async function renderTo(cv, { forExport = false } = {}) {
     const u = Math.max(1, Math.min(rw, rh) / 360);
     g.save();
     g.shadowColor = 'rgba(0, 0, 0, .4)';
-    g.shadowBlur = 8 * u;
+    g.shadowBlur = (8 * u) * os;
     g.fillStyle = 'rgba(255, 255, 255, .96)';
     g.fillRect(sx - 1.25 * u, ry, 2.5 * u, rh);
     const kr = 15 * u;
@@ -407,7 +861,7 @@ async function renderTo(cv, { forExport = false } = {}) {
     g.restore();
   }
 
-  const all = !forExport && drag ? [...snap.items, drag] : snap.items;
+  const all = snap.drag ? [...snap.items, snap.drag] : snap.items;
   for (const it of all) {
     if (it.k !== 'blur') continue;
     const x0 = rx + Math.min(it.x0, it.x1) * rw, y0 = ry + Math.min(it.y0, it.y1) * rh;
@@ -417,7 +871,7 @@ async function renderTo(cv, { forExport = false } = {}) {
     g.beginPath();
     g.roundRect(x0, y0, bw, bh, Math.max(4, rw * 0.012));
     g.clip();
-    g.filter = `blur(${Math.max(8, Math.round(rw * 0.022))}px)`;
+    g.filter = `blur(${(Math.max(8, rw * 0.022) * os).toFixed(1)}px)`;
     g.drawImage(myBmp, rx, ry, rw, rh);
     g.filter = 'none';
     g.fillStyle = 'rgba(255, 255, 255, .12)';
@@ -435,8 +889,8 @@ async function renderTo(cv, { forExport = false } = {}) {
       const pr = 15 * unit;
       g.save();
       g.shadowColor = 'rgba(0, 0, 0, .35)';
-      g.shadowBlur = 8 * unit;
-      g.shadowOffsetY = 2 * unit;
+      g.shadowBlur = (8 * unit) * os;
+      g.shadowOffsetY = (2 * unit) * os;
       g.beginPath();
       g.arc(px, py, pr, 0, Math.PI * 2);
       g.fillStyle = it.color;
@@ -458,7 +912,7 @@ async function renderTo(cv, { forExport = false } = {}) {
       g.strokeStyle = it.color;
       g.lineWidth = 3 * unit;
       g.shadowColor = 'rgba(0, 0, 0, .24)';
-      g.shadowBlur = 6 * unit;
+      g.shadowBlur = (6 * unit) * os;
       g.beginPath();
       g.roundRect(x0, y0, bw, bh, 8 * unit);
       g.stroke();
@@ -475,7 +929,7 @@ async function renderTo(cv, { forExport = false } = {}) {
       g.lineCap = 'round';
       g.lineJoin = 'round';
       g.shadowColor = 'rgba(0, 0, 0, .28)';
-      g.shadowBlur = 6 * unit;
+      g.shadowBlur = (6 * unit) * os;
       g.beginPath();
       g.moveTo(x0, y0);
       g.lineTo(x1 - Math.cos(ang) * head * 0.55, y1 - Math.sin(ang) * head * 0.55);
@@ -489,7 +943,6 @@ async function renderTo(cv, { forExport = false } = {}) {
       g.restore();
     }
   }
-  return true;
 }
 
 function drawChecker(g, W, H) {

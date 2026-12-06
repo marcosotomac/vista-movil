@@ -162,7 +162,7 @@ Sin cambios, el MP4 se re-empaqueta al instante sin recodificar. Con cortes, ace
 
 | | Herramienta | Para qué |
 |---|---|---|
-| 📸 | **Estudio de capturas** | Capturas a resolución nativa del dispositivo (iPhone a 1206 × 2622) con fondo, sombra y formato; página completa con scroll cosido; cortina antes/después |
+| 📸 | **Estudio de capturas** | Capturas a resolución nativa del dispositivo (iPhone a 1206 × 2622); en escritorio, ventana de Safari o MacBook con notch y barra de menús; perspectiva 3D, fondo con los colores de la web, sombra en capas; página completa con scroll cosido; cortina antes/después |
 | 🙈 | **Privacidad** | Difumina elementos a mano o detecta correos, teléfonos, tarjetas y contraseñas |
 | 🔁 | **Tomas repetibles** | Graba un flujo táctil y reprodúcelo en otro dispositivo o idioma; exporta a Playwright `.spec.ts` o JSON |
 | 📦 | **Lotes** | Genera capturas o videos de varias combinaciones con una sola autorización de captura |
