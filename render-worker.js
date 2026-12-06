@@ -25,7 +25,16 @@ function timeline(segments) {
   return { segs, total: out, at };
 }
 
-const once = (target, type) => new Promise((r) => target.addEventListener(type, r, { once: true }));
+// Espera contrapresión sin filtrar listeners y despierta inmediatamente ante un error de códec
+function waitQueue(a, b, registerWake) {
+  return new Promise((resolve) => {
+    const ac = new AbortController();
+    const done = () => { ac.abort(); registerWake(null); resolve(); };
+    registerWake(done);
+    a.addEventListener('dequeue', done, { once: true, signal: ac.signal });
+    b.addEventListener('dequeue', done, { once: true, signal: ac.signal });
+  });
+}
 
 async function render({ buffer, tracks, origin, segments }) {
   const tl = timeline(segments);
@@ -81,7 +90,8 @@ async function renderVideo(buffer, vt, origin, tl, progress) {
 
   const out = [];
   let avcC = null;
-  let failure = null;
+  let failure = null, wake = null;
+  const fail = (e) => { failure = e; wake?.(); };
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       if (meta?.decoderConfig?.description && !avcC) avcC = new Uint8Array(meta.decoderConfig.description);
@@ -89,7 +99,7 @@ async function renderVideo(buffer, vt, origin, tl, progress) {
       chunk.copyTo(data);
       out.push({ ts: chunk.timestamp, key: chunk.type === 'key', data });
     },
-    error: (e) => { failure = e; },
+    error: fail,
   });
   encoder.configure(ecfg);
 
@@ -122,7 +132,7 @@ async function renderVideo(buffer, vt, origin, tl, progress) {
       held = frame;
       progress(Math.min(1, (t - first) / Math.max(0.001, last - first)));
     },
-    error: (e) => { failure = e; },
+    error: fail,
   });
   decoder.configure(dcfg);
 
@@ -133,9 +143,10 @@ async function renderVideo(buffer, vt, origin, tl, progress) {
   const src = new Uint8Array(buffer);
   for (let k = i; k < s.length && s[k].dts < b; k++) {
     if (failure) throw failure;
-    while (decoder.decodeQueueSize > 6 || encoder.encodeQueueSize > 6) {
-      await Promise.race([once(decoder, 'dequeue'), once(encoder, 'dequeue')]);
+    while (!failure && (decoder.decodeQueueSize > 6 || encoder.encodeQueueSize > 6)) {
+      await waitQueue(decoder, encoder, (fn) => { wake = fn; });
     }
+    if (failure) throw failure;
     const x = s[k];
     decoder.decode(new EncodedVideoChunk({
       type: x.key ? 'key' : 'delta',
@@ -180,7 +191,8 @@ async function renderAudio(buffer, at, origin, tl, progress) {
   if (!(await AudioEncoder.isConfigSupported(ecfg).catch(() => ({}))).supported) return null;
 
   const out = [];
-  let asc = null, failure = null;
+  let asc = null, failure = null, wake = null;
+  const fail = (e) => { failure = e; wake?.(); };
   const encoder = new AudioEncoder({
     output: (chunk, meta) => {
       if (meta?.decoderConfig?.description && !asc) asc = new Uint8Array(meta.decoderConfig.description);
@@ -188,7 +200,7 @@ async function renderAudio(buffer, at, origin, tl, progress) {
       chunk.copyTo(data);
       out.push({ ts: chunk.timestamp, dur: chunk.duration, data });
     },
-    error: (e) => { failure = e; },
+    error: fail,
   });
   encoder.configure(ecfg);
 
@@ -226,7 +238,7 @@ async function renderAudio(buffer, at, origin, tl, progress) {
       }
       progress(Math.min(1, pos / Math.max(1, total)));
     },
-    error: (e) => { failure = e; },
+    error: fail,
   });
   decoder.configure(dcfg);
 
@@ -238,7 +250,8 @@ async function renderAudio(buffer, at, origin, tl, progress) {
     const t = (x.dts - t0) / at.timescale;
     if (t + x.dur / at.timescale < first - 0.1 || t > last + 0.1) continue;
     if (failure) throw failure;
-    while (decoder.decodeQueueSize > 16 || encoder.encodeQueueSize > 16) await Promise.race([once(decoder, 'dequeue'), once(encoder, 'dequeue')]);
+    while (!failure && (decoder.decodeQueueSize > 16 || encoder.encodeQueueSize > 16)) await waitQueue(decoder, encoder, (fn) => { wake = fn; });
+    if (failure) throw failure;
     decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(t * 1e6), duration: Math.round((x.dur / at.timescale) * 1e6), data: src.subarray(x.offset, x.offset + x.size) }));
   }
   await decoder.flush();

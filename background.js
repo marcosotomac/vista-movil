@@ -211,7 +211,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const run = async () => {
     switch (msg.type) {
       case 'ensure': return ensureScripts();
-      case 'rules': return setRules(tabId, msg.ua, msg.os);
+      case 'rules': return setRules(tabId, msg.ua, msg.os, msg.lang);
       case 'precise': return openPrecise(msg.p);
     }
   };

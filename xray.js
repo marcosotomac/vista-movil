@@ -1,14 +1,17 @@
 // Rayos X de UX móvil y Modo Privacidad: coordinación entre barra/popover y los iframes.
-import { $, $$, toast, openPopover, closePopovers } from './ui.js';
+import { $, toast, openPopover, closePopovers } from './ui.js';
 
 let ctx = null;
 const xray = { touch: false, overflow: false, contrast: false, thumb: false };
-let lastStats = { touch: 0, overflow: 0, contrast: 0 };
+const xrayStatsMap = new WeakMap();
+const statsOf = (p) => (p && xrayStatsMap.get(p)) || { touch: 0, overflow: 0, contrast: 0 };
 
 let privPick = false;
+let inspOn = false;
 const privCounts = new WeakMap();
 
 export const isPrivPicking = () => privPick;
+export const isInspecting = () => inspOn;
 export const xrayConfig = () => ({ ...xray });
 export const anyXray = () => xray.touch || xray.overflow || xray.contrast || xray.thumb;
 
@@ -60,6 +63,27 @@ export function initQaTools(c) {
     }
   });
   addEventListener('resize', placePrivBar);
+
+  /* ---- Inspector de medidas tipo Figma Dev Mode ---- */
+  $('#inspectbtn')?.addEventListener('click', () => setInspectMode(!inspOn));
+}
+
+export function toggleInspect() {
+  setInspectMode(!inspOn);
+}
+
+export function setInspectMode(on) {
+  if (inspOn === on) return;
+  inspOn = on;
+  if (on) { closePopovers(); if (privPick) setPrivPick(false); }
+  $('#inspectbtn')?.classList.toggle('on', on);
+  for (const p of ctx.panes()) p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'insp', on }, '*');
+  if (on) toast('Inspector activo · clic para fijar · C copiar CSS · Esc salir');
+}
+
+export function inspectCopy() {
+  if (!inspOn) return;
+  ctx.activePane()?.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'insp-copy' }, '*');
 }
 
 export function toggleXrayPopover() {
@@ -76,7 +100,7 @@ export function togglePrivacy() {
 export function setPrivPick(on) {
   if (privPick === on) return;
   privPick = on;
-  if (on) closePopovers();
+  if (on) { closePopovers(); if (inspOn) setInspectMode(false); }
   const bar = $('#privbar');
   bar.hidden = !on;
   $('#privbtn').classList.toggle('on', on);
@@ -129,19 +153,24 @@ export function broadcastXray(force = false) {
 export function qaFrameReady(pane) {
   if (anyXray()) pane.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'xray', cfg: xrayConfig(), force: true }, '*');
   if (privPick) pane.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'priv-pick', on: true }, '*');
+  if (inspOn) pane.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'insp', on: true }, '*');
   privCounts.set(pane, 0);
   reflectPriv();
 }
 
 export function onXrayStats(pane, stats) {
-  if (pane !== ctx.activePane()) return;
-  lastStats = { touch: stats.touch || 0, overflow: stats.overflow || 0, contrast: stats.contrast || 0 };
+  xrayStatsMap.set(pane, { touch: stats.touch || 0, overflow: stats.overflow || 0, contrast: stats.contrast || 0 });
+  if (pane === ctx.activePane()) reflectXray();
+}
+
+export function onActivePaneChange() {
   reflectXray();
 }
 
 function reflectXray() {
   const pop = $('#xray');
   if (!pop) return;
+  const lastStats = statsOf(ctx?.activePane?.());
   for (const k of ['touch', 'overflow', 'contrast', 'thumb']) {
     const cb = $(`[data-xk="${k}"]`, pop);
     if (cb) cb.checked = xray[k];

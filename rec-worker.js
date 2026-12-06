@@ -336,7 +336,8 @@ function ensure3d() {
     for (const k of ['u_res', 'u_size', 'u_pad', 'u_shift', 'u_rot', 'u_dist', 'u_crop', 'u_rad', 'u_mode']) {
       u[k] = gl.getUniformLocation(prog, k);
     }
-    gl3d = { cv, gl, prog, tex, u };
+    cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); gl3d = false; }, { once: true });
+    gl3d = { cv, gl, prog, tex, u, lastSrc: null };
   } catch {
     gl3d = false;
   }
@@ -353,12 +354,16 @@ function draw3d(r) {
   else { ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); }
 
   const { gl, prog, tex, u, cv } = g;
+  if (gl.isContextLost()) { gl3d = false; drawOverPlate(r); return; }
   gl.viewport(0, 0, W, H);
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT);
   gl.useProgram(prog);
   gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  if (g.lastSrc !== src) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    g.lastSrc = src;
+  }
 
   const fw = src.displayWidth, fh = src.displayHeight;
   const rad = r.w * (round || 0.04);

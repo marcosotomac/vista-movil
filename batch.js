@@ -4,7 +4,8 @@ import { $, $$, el, toast, closePopovers } from './ui.js';
 
 let ctx = null;
 let modalTake = null;
-let running = null; // { cancel, total, done }
+let running = null; // { cancelled, total, saved }
+let batchStarting = false;
 
 const QUICK_DEVICES = ['iphone-18-pro', 'iphone-se', 'pixel-11-pro', 'galaxy-s24', 'ipad-air'];
 const THEMES = [
@@ -12,13 +13,13 @@ const THEMES = [
   { v: 'dark', label: 'Oscuro' },
 ];
 const LANGS = [
-  { v: '', label: 'Actual' },
+  { v: '__keep__', label: 'Actual' },
   { v: 'es-PE', label: 'Español' },
   { v: 'en-US', label: 'Inglés' },
   { v: 'pt-BR', label: 'Portugués' },
 ];
 
-export const isBatchRunning = () => !!running;
+export const isBatchRunning = () => !!running || batchStarting;
 
 export function initBatch(c) {
   ctx = c;
@@ -76,7 +77,7 @@ export function openBatch(take) {
   const curLang = ctx.currentLang();
   const langsEl = $('.bm-chips[data-g="lang"]', modal);
   langsEl.replaceChildren(...LANGS.map((l) => {
-    const on = l.v === curLang || (!LANGS.some((x) => x.v === curLang) && l.v === '');
+    const on = l.v === '__keep__';
     const b = el('button', { className: 'bm-chip' + (on ? ' on' : ''), textContent: l.label });
     b.dataset.a = 'chip';
     b.dataset.v = l.v;
@@ -135,13 +136,15 @@ function slug(s) {
 }
 
 async function startBatch() {
-  if (running || !modalTake) return;
+  if (running || batchStarting || !modalTake) return;
+  if (ctx.isRecBusy?.()) { toast('Detén la grabación actual antes de iniciar un lote'); return; }
   const take = modalTake;
   const combos = selectedMatrix();
   if (!combos.length) return;
   const pane = ctx.activePane();
   if (!pane) return;
   closeBatch();
+  batchStarting = true;
 
   // Pedimos la captura de pestaña UNA sola vez aprovechando el gesto del clic en "Iniciar lote"
   let stream;
@@ -156,6 +159,7 @@ async function startBatch() {
       monitorTypeSurfaces: 'exclude',
     });
   } catch (err) {
+    batchStarting = false;
     toast(err?.name === 'NotAllowedError' ? 'Lote cancelado' : 'No se pudo iniciar la captura: ' + (err?.message || err));
     return;
   }
@@ -163,6 +167,7 @@ async function startBatch() {
   const orig = { deviceId: pane.deviceId, theme: ctx.currentTheme(), lang: ctx.currentLang() };
   const state = { cancelled: false, total: combos.length, saved: 0 };
   running = state;
+  batchStarting = false;
   const masterTrack = stream.getVideoTracks()[0];
   masterTrack.contentHint = 'motion';
   masterTrack.addEventListener('ended', () => { state.cancelled = true; ctx.abortVariant(); }, { once: true });
@@ -179,9 +184,10 @@ async function startBatch() {
       if (state.cancelled || masterTrack.readyState === 'ended') break;
       const c = combos[i];
       updatePill(i + 1, combos.length);
-      await ctx.applyVariant(pane, { deviceId: c.dev.v, theme: c.theme.v, lang: c.lang.v });
+      const effLang = c.lang.v === '__keep__' ? orig.lang : c.lang.v;
+      await ctx.applyVariant(pane, { deviceId: c.dev.v, theme: c.theme.v, lang: effLang });
       if (state.cancelled) break;
-      const parts = [slug(take.name), slug(c.dev.label), slug(c.theme.label), c.lang.v ? slug(c.lang.v) : ''].filter(Boolean);
+      const parts = [slug(take.name), slug(c.dev.label), slug(c.theme.label), effLang ? slug(effLang) : ''].filter(Boolean);
       const fname = `${parts.join('-')}.mp4`;
       const ok = await ctx.recordVariant({ stream, pane, take, fileName: fname });
       if (ok) state.saved++;

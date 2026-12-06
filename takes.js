@@ -65,14 +65,21 @@ export async function initTakes(c) {
       let added = 0;
       for (const x of items) {
         if (!x || !Array.isArray(x.steps) || !x.steps.length) continue;
+        const cleanSteps = x.steps.filter((s) => s && typeof s.k === 'string').map((s) => ({
+          ...s,
+          t: Math.max(0, Number(s.t) || 0),
+          ...(s.x != null ? { x: Math.round(Number(s.x) || 0) } : {}),
+          ...(s.y != null ? { y: Math.round(Number(s.y) || 0) } : {}),
+        }));
+        if (!cleanSteps.length) continue;
         list.unshift({
           id: 'tk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
           name: String(x.name || 'Toma importada').slice(0, 60),
           url: String(x.url || ''),
           device: String(x.device || ''),
-          vp: x.vp && x.vp.w && x.vp.h ? { w: +x.vp.w, h: +x.vp.h } : null,
-          dur: Math.max(400, Number(x.dur) || ((x.steps.at(-1)?.t || 0) + 450)),
-          steps: x.steps,
+          vp: x.vp && +x.vp.w > 0 && +x.vp.h > 0 ? { w: Math.round(+x.vp.w), h: Math.round(+x.vp.h) } : null,
+          dur: Math.max(400, Number(x.dur) || ((cleanSteps.at(-1)?.t || 0) + 450)),
+          steps: cleanSteps,
           created: Date.now(),
         });
         added++;
@@ -122,7 +129,8 @@ export function takeToPlaywright(take) {
   lines.push("import { test, expect } from '@playwright/test';");
   lines.push('');
   if (take.vp?.w && take.vp?.h) {
-    lines.push(`test.use({ viewport: { width: ${take.vp.w}, height: ${take.vp.h} }, hasTouch: true });`);
+    const vw = Math.round(Number(take.vp.w) || 390), vh = Math.round(Number(take.vp.h) || 844);
+    lines.push(`test.use({ viewport: { width: ${vw}, height: ${vh} }, hasTouch: true });`);
     lines.push('');
   }
   lines.push(`test(${q(take.name || 'Toma grabada')}, async ({ page }) => {`);
@@ -136,10 +144,11 @@ export function takeToPlaywright(take) {
       // agrupa keyframes seguidos del mismo contenedor en un solo scroll final
       let last = st;
       while (i + 1 < steps.length && steps[i + 1].k === 'scroll' && steps[i + 1].sel === st.sel) { i++; last = steps[i]; }
+      const sx = Math.round(Number(last.x) || 0), sy = Math.round(Number(last.y) || 0);
       if (last.sel) {
-        lines.push(`  await page.locator(${q(last.sel)}).evaluate((el) => el.scrollTo(${last.x}, ${last.y}));`);
+        lines.push(`  await page.locator(${q(last.sel)}).evaluate((el) => el.scrollTo(${sx}, ${sy}));`);
       } else {
-        lines.push(`  await page.evaluate(() => window.scrollTo(${last.x}, ${last.y}));`);
+        lines.push(`  await page.evaluate(() => window.scrollTo(${sx}, ${sy}));`);
       }
       i++;
       continue;
@@ -147,19 +156,21 @@ export function takeToPlaywright(take) {
     if (st.k === 'char' || st.k === 'selall' || (st.k === 'key' && st.key === 'Backspace')) {
       // agrupa pulsaciones de escritura sobre el mismo campo en un fill() limpio
       const sel = st.sel;
-      let buf = '';
+      let buf = '', isSecret = !!st.sec;
       let j = i;
       while (j < steps.length) {
         const x = steps[j];
         if (x.sel !== sel) break;
+        if (x.sec) isSecret = true;
         if (x.k === 'char') buf += x.ch;
         else if (x.k === 'selall') buf = '';
         else if (x.k === 'key' && x.key === 'Backspace') buf = buf.slice(0, -1);
         else break;
         j++;
       }
-      if (sel) lines.push(`  await page.locator(${q(sel)}).fill(${q(buf)});`);
-      else if (buf) lines.push(`  await page.keyboard.type(${q(buf)});`);
+      const valExpr = isSecret ? `process.env.TEST_PASSWORD ?? '••••••••'` : q(buf);
+      if (sel) lines.push(`  await page.locator(${q(sel)}).fill(${valExpr});${isSecret ? ' // contraseña omitida' : ''}`);
+      else if (buf) lines.push(`  await page.keyboard.type(${valExpr});`);
       i = j;
       continue;
     }
@@ -168,9 +179,10 @@ export function takeToPlaywright(take) {
       const next = steps[i + 1];
       if (st.sel && next && next.sel === st.sel && (next.k === 'char' || next.k === 'setval')) { i++; continue; }
       if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).click();`);
-      else lines.push(`  await page.mouse.click(${Math.round((st.rx || 0.5) * (take.vp?.w || 390))}, ${Math.round((st.ry || 0.5) * (take.vp?.h || 844))});`);
+      else lines.push(`  await page.mouse.click(${Math.round((Number(st.rx) || 0.5) * (Number(take.vp?.w) || 390))}, ${Math.round((Number(st.ry) || 0.5) * (Number(take.vp?.h) || 844))});`);
     } else if (st.k === 'setval') {
-      if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).fill(${q(st.val ?? '')});`);
+      const valExpr = st.sec ? `process.env.TEST_PASSWORD ?? '••••••••'` : q(st.val ?? '');
+      if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).fill(${valExpr});`);
     } else if (st.k === 'select') {
       if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).selectOption(${q(st.val ?? '')});`);
     } else if (st.k === 'key') {
@@ -206,7 +218,11 @@ function takeMenu(anchor, row, take) {
   });
   items.push({
     text: 'Exportar toma (.json)',
-    run: () => { downloadText(JSON.stringify(take, null, 2), `${slug(take.name)}.take.json`, 'application/json'); toast('Toma exportada'); },
+    run: () => {
+      const safe = { ...take, steps: (take.steps || []).map((s) => (s.sec ? { ...s, ...(s.ch != null ? { ch: '•' } : {}), ...(s.val != null ? { val: '••••••••' } : {}) } : s)) };
+      downloadText(JSON.stringify(safe, null, 2), `${slug(take.name)}.take.json`, 'application/json');
+      toast('Toma exportada');
+    },
   });
   items.push('-');
   items.push({
@@ -402,7 +418,7 @@ function waitForNav(pane, ms = 6000, sinceSeq = null) {
     let settled = false;
     const finish = () => { if (settled) return; settled = true; clearTimeout(tid); if (playT) playT.waitNav = null; resolve(); };
     const tid = setTimeout(finish, ms);
-    playT.timers.push(tid);
+    playT.timers.push({ tid, resolve: finish });
     playT.waitNav = finish;
   });
 }
@@ -410,8 +426,10 @@ function waitForNav(pane, ms = 6000, sinceSeq = null) {
 function sleep(ms) {
   return new Promise((resolve) => {
     if (!playT || playT.cancelled || ms <= 0) { resolve(); return; }
-    const tid = setTimeout(resolve, ms);
-    playT.timers.push(tid);
+    let settled = false;
+    const done = () => { if (settled) return; settled = true; clearTimeout(tid); resolve(); };
+    const tid = setTimeout(done, ms);
+    playT.timers.push({ tid, resolve: done });
   });
 }
 
@@ -511,7 +529,8 @@ function finishPlay(run, aborted) {
   if (playT !== run) return;
   run.cancelled = true;
   clearInterval(run.timer);
-  for (const tid of run.timers) clearTimeout(tid);
+  const pending = run.timers.splice(0);
+  for (const t of pending) { clearTimeout(t.tid); t.resolve(); }
   run.waitNav?.();
   run.pane.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'take-end' }, '*');
   playT = null;
