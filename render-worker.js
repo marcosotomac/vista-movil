@@ -1,0 +1,266 @@
+// Render con línea de tiempo: decodifica la grabación, quita los cortes, acelera los tramos
+// marcados y vuelve a codificar (H.264 por hardware + AAC). Solo se usa cuando hay cortes o
+// tramos acelerados; un recorte simple se remuxa sin recodificar (mp4.js).
+import { writeMp4, decoderConfig, audioConfig, avcStsd, aacStsd } from './mp4.js';
+
+const FPS = 60;
+const VTS = 90000;          // escala de tiempo del video de salida
+const KEY_EVERY = 2;        // s entre fotogramas clave
+const AUDIO_BITRATE = 192000;
+
+onmessage = async (e) => {
+  try {
+    const r = await render(e.data);
+    postMessage({ done: r }, [r.mp4, r.parsed.buffer]);
+  } catch (err) {
+    postMessage({ error: String(err?.message || err) });
+  }
+};
+
+// segments: [{ s0, s1, speed }] en segundos del editor (origen común), ordenados y sin solapes
+function timeline(segments) {
+  let out = 0;
+  const segs = segments.map((s) => { const x = { ...s, o0: out }; out += (s.s1 - s.s0) / s.speed; return x; });
+  const at = (t) => { for (const s of segs) if (t >= s.s0 && t < s.s1) return s.o0 + (t - s.s0) / s.speed; return null; };
+  return { segs, total: out, at };
+}
+
+const once = (target, type) => new Promise((r) => target.addEventListener(type, r, { once: true }));
+
+async function render({ buffer, tracks, origin, segments }) {
+  const tl = timeline(segments);
+  if (tl.total <= 0) throw new Error('No queda nada que exportar');
+  const vt = tracks.find((t) => t.handler === 'vide');
+  const at = tracks.find((t) => t.handler === 'soun');
+  let done = 0;
+  const progress = (part, f) => {
+    const p = part === 'v' ? f * (at ? 0.85 : 1) : 0.85 + f * 0.15;
+    if (p - done > 0.01) { done = p; postMessage({ progress: Math.min(1, p) }); }
+  };
+  const video = await renderVideo(buffer, vt, origin, tl, (f) => progress('v', f));
+  const audio = at ? await renderAudio(buffer, at, origin, tl, (f) => progress('a', f)).catch(() => null) : null;
+
+  // un solo búfer con las muestras de ambas pistas; writeMp4 lo trata como la grabación original
+  const all = [video, audio].filter(Boolean);
+  const size = all.reduce((n, x) => n + x.samples.reduce((m, s) => m + s.data.byteLength, 0), 0);
+  const buf = new Uint8Array(size);
+  let o = 0;
+  const outTracks = all.map((x) => {
+    const samples = x.samples.map((s) => {
+      buf.set(s.data, o);
+      const r = { offset: o, size: s.data.byteLength, dur: s.dur, dts: s.dts, cto: 0, key: s.key };
+      o += s.data.byteLength;
+      return r;
+    });
+    return { ...x.track, samples };
+  });
+  const parsed = { buffer: buf.buffer, tracks: outTracks };
+  const mp4 = writeMp4(parsed);
+  return { mp4: mp4.buffer, parsed, duration: tl.total };
+}
+
+/* ---------- video ---------- */
+
+async function renderVideo(buffer, vt, origin, tl, progress) {
+  const dcfg = decoderConfig(vt);
+  if (!dcfg) throw new Error('Códec de video no compatible');
+  const t0 = origin * vt.timescale;
+  const first = tl.segs[0].s0, last = tl.segs.at(-1).s1;
+  // bitrate parecido al original: la recodificación no debe notarse
+  const bytes = vt.samples.reduce((n, s) => n + s.size, 0);
+  const srcDur = (vt.samples.at(-1).dts + vt.samples.at(-1).dur - vt.samples[0].dts) / vt.timescale;
+  const bitrate = Math.round(Math.min(30e6, Math.max(6e6, ((bytes * 8) / Math.max(0.5, srcDur)) * 1.15)));
+  const ecfg = {
+    codec: dcfg.codec, width: vt.width, height: vt.height, bitrate, framerate: FPS,
+    avc: { format: 'avc' }, latencyMode: 'quality', bitrateMode: 'variable',
+  };
+  if (!(await VideoEncoder.isConfigSupported(ecfg).catch(() => ({}))).supported) {
+    ecfg.codec = 'avc1.640033';
+    if (!(await VideoEncoder.isConfigSupported(ecfg).catch(() => ({}))).supported) throw new Error('No se puede codificar H.264 aquí');
+  }
+
+  const out = [];
+  let avcC = null;
+  let failure = null;
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => {
+      if (meta?.decoderConfig?.description && !avcC) avcC = new Uint8Array(meta.decoderConfig.description);
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      out.push({ ts: chunk.timestamp, key: chunk.type === 'key', data });
+    },
+    error: (e) => { failure = e; },
+  });
+  encoder.configure(ecfg);
+
+  let held = null;          // último fotograma decodificado (lo que se ve en pantalla en ese instante)
+  let lastOut = -Infinity, lastKey = -Infinity;
+  let seg = 0;              // primer tramo que todavía no empezó en la salida
+  const emit = (frame, tOut, force = false) => {
+    if (!force && tOut < lastOut + 1 / FPS - 0.002) return; // a 4× sobran fotogramas: como máximo 60 por segundo de salida
+    if (force && tOut <= lastOut) tOut = lastOut + 0.001;
+    const key = tOut - lastKey >= KEY_EVERY;
+    const f = new VideoFrame(frame, { timestamp: Math.round(tOut * 1e6) });
+    encoder.encode(f, { keyFrame: key });
+    f.close();
+    lastOut = tOut;
+    if (key) lastKey = tOut;
+  };
+  const decoder = new VideoDecoder({
+    output: (frame) => {
+      const t = frame.timestamp / 1e6;
+      // tramos que empiezan antes de este fotograma: arrancan con la imagen que había en pantalla
+      while (seg < tl.segs.length && tl.segs[seg].s0 <= t) {
+        const s = tl.segs[seg];
+        const jumped = seg > 0 && s.s0 > tl.segs[seg - 1].s1 + 0.001;
+        if (held && t > s.s0) emit(held, s.o0, jumped);
+        seg++;
+      }
+      const tOut = tl.at(t);
+      if (tOut != null) emit(frame, tOut);
+      held?.close();
+      held = frame;
+      progress(Math.min(1, (t - first) / Math.max(0.001, last - first)));
+    },
+    error: (e) => { failure = e; },
+  });
+  decoder.configure(dcfg);
+
+  const s = vt.samples;
+  const a = t0 + first * vt.timescale, b = t0 + last * vt.timescale;
+  let i = 0;
+  for (let k = 0; k < s.length; k++) { if (s[k].dts <= a && s[k].key) i = k; if (s[k].dts > a) break; }
+  const src = new Uint8Array(buffer);
+  for (let k = i; k < s.length && s[k].dts < b; k++) {
+    if (failure) throw failure;
+    while (decoder.decodeQueueSize > 6 || encoder.encodeQueueSize > 6) {
+      await Promise.race([once(decoder, 'dequeue'), once(encoder, 'dequeue')]);
+    }
+    const x = s[k];
+    decoder.decode(new EncodedVideoChunk({
+      type: x.key ? 'key' : 'delta',
+      timestamp: Math.round(((x.dts - t0 + x.cto) / vt.timescale) * 1e6),
+      duration: Math.round((x.dur / vt.timescale) * 1e6),
+      data: src.subarray(x.offset, x.offset + x.size),
+    }));
+  }
+  await decoder.flush();
+  // tramos finales sin cambios en pantalla: se sostiene el último fotograma
+  for (; seg < tl.segs.length; seg++) if (held) emit(held, tl.segs[seg].o0, true);
+  held?.close();
+  await encoder.flush();
+  decoder.close();
+  encoder.close();
+  if (failure) throw failure;
+  if (!out.length || !avcC) throw new Error('El codificador no devolvió video');
+
+  out.sort((p, q) => p.ts - q.ts);
+  const end = Math.round(tl.total * VTS);
+  const samples = out.map((c, k) => {
+    const dts = Math.round((c.ts / 1e6) * VTS);
+    const next = k + 1 < out.length ? Math.round((out[k + 1].ts / 1e6) * VTS) : end;
+    return { dts, dur: Math.max(1, next - dts), key: c.key, data: c.data };
+  });
+  return {
+    track: {
+      id: 1, timescale: VTS, lang: vt.lang, handler: 'vide', width: vt.width, height: vt.height,
+      hdlr: vt.hdlr, mediaHeader: vt.mediaHeader, dinf: vt.dinf, stsd: avcStsd(avcC, vt.width, vt.height),
+    },
+    samples,
+  };
+}
+
+/* ---------- audio: los tramos acelerados quedan en silencio ---------- */
+
+async function renderAudio(buffer, at, origin, tl, progress) {
+  const dcfg = audioConfig(at);
+  if (!dcfg || !(await AudioDecoder.isConfigSupported(dcfg).catch(() => ({}))).supported) return null;
+  const sr = dcfg.sampleRate, ch = dcfg.numberOfChannels;
+  const ecfg = { codec: 'mp4a.40.2', sampleRate: sr, numberOfChannels: ch, bitrate: AUDIO_BITRATE };
+  if (!(await AudioEncoder.isConfigSupported(ecfg).catch(() => ({}))).supported) return null;
+
+  const out = [];
+  let asc = null, failure = null;
+  const encoder = new AudioEncoder({
+    output: (chunk, meta) => {
+      if (meta?.decoderConfig?.description && !asc) asc = new Uint8Array(meta.decoderConfig.description);
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      out.push({ ts: chunk.timestamp, dur: chunk.duration, data });
+    },
+    error: (e) => { failure = e; },
+  });
+  encoder.configure(ecfg);
+
+  let pos = 0; // muestras ya entregadas al codificador (eje de salida)
+  const total = Math.round(tl.total * sr);
+  const push = (planes, n) => {
+    const data = new Float32Array(n * ch);
+    for (let c = 0; c < ch; c++) data.set(planes[c].subarray(0, n), c * n);
+    const ad = new AudioData({ format: 'f32-planar', sampleRate: sr, numberOfFrames: n, numberOfChannels: ch, timestamp: Math.round((pos / sr) * 1e6), data });
+    encoder.encode(ad);
+    ad.close();
+    pos += n;
+  };
+  const silence = (until) => {
+    const z = new Float32Array(4096);
+    while (pos < until) push(Array.from({ length: ch }, () => z), Math.min(4096, until - pos));
+  };
+
+  const decoder = new AudioDecoder({
+    output: (d) => {
+      const t = d.timestamp / 1e6, n = d.numberOfFrames;
+      const planes = [];
+      for (let c = 0; c < ch; c++) { const p = new Float32Array(n); d.copyTo(p, { planeIndex: Math.min(c, d.numberOfChannels - 1), format: 'f32-planar' }); planes.push(p); }
+      d.close();
+      for (const s of tl.segs) {
+        if (s.speed !== 1) continue;
+        const a = Math.max(t, s.s0), b = Math.min(t + n / sr, s.s1);
+        if (b <= a) continue;
+        let from = Math.round((a - t) * sr);
+        const to = Math.round((b - t) * sr);
+        let dst = Math.round((s.o0 + (a - s.s0)) * sr);
+        if (dst > pos) silence(dst);                       // hueco (tramo acelerado o sin audio)
+        if (dst < pos) { from += pos - dst; dst = pos; }   // solape por redondeo
+        if (to > from) push(planes.map((p) => p.subarray(from, to)), to - from);
+      }
+      progress(Math.min(1, pos / Math.max(1, total)));
+    },
+    error: (e) => { failure = e; },
+  });
+  decoder.configure(dcfg);
+
+  const s = at.samples;
+  const t0 = origin * at.timescale;
+  const first = tl.segs[0].s0, last = tl.segs.at(-1).s1;
+  const src = new Uint8Array(buffer);
+  for (const x of s) {
+    const t = (x.dts - t0) / at.timescale;
+    if (t + x.dur / at.timescale < first - 0.1 || t > last + 0.1) continue;
+    if (failure) throw failure;
+    while (decoder.decodeQueueSize > 16 || encoder.encodeQueueSize > 16) await Promise.race([once(decoder, 'dequeue'), once(encoder, 'dequeue')]);
+    decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(t * 1e6), duration: Math.round((x.dur / at.timescale) * 1e6), data: src.subarray(x.offset, x.offset + x.size) }));
+  }
+  await decoder.flush();
+  silence(total);
+  await encoder.flush();
+  decoder.close();
+  encoder.close();
+  if (failure) throw failure;
+  if (!out.length || !asc) return null;
+
+  let dts = 0;
+  const samples = out.sort((p, q) => p.ts - q.ts).map((c) => {
+    const dur = Math.max(1, Math.round(((c.dur || (1024 / sr) * 1e6) / 1e6) * sr));
+    const r = { dts, dur, key: true, data: c.data };
+    dts += dur;
+    return r;
+  });
+  return {
+    track: {
+      id: 2, timescale: sr, lang: at.lang, handler: 'soun', width: 0, height: 0,
+      hdlr: at.hdlr, mediaHeader: at.mediaHeader, dinf: at.dinf, stsd: aacStsd(asc, ch, sr, AUDIO_BITRATE),
+    },
+    samples,
+  };
+}
