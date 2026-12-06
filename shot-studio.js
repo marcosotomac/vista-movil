@@ -183,12 +183,12 @@ function reflectUi() {
   $('#shotcanvas').style.cursor = state.tool === 'none' ? 'default' : 'crosshair';
 }
 
-function computeLayout(imgW, imgH) {
+function computeLayout(imgW, imgH, st = state) {
   // padding proporcional al lado menor para que funcione igual en 1x, 2x y página completa
   const unit = Math.min(imgW, imgH) / 600;
-  const pad = Math.round(state.pad * Math.max(0.75, unit));
+  const pad = Math.round(st.pad * Math.max(0.75, unit));
   let cw = imgW + pad * 2, ch = imgH + pad * 2;
-  const rat = RATIOS[state.ratio];
+  const rat = RATIOS[st.ratio];
   if (rat) {
     const want = rat[0] / rat[1];
     if (cw / ch < want) cw = Math.round(ch * want);
@@ -200,7 +200,7 @@ function computeLayout(imgW, imgH) {
   ch = Math.max(2, Math.round(ch * scale));
   const w = Math.round(imgW * scale), h = Math.round(imgH * scale);
   const x = Math.round((cw - w) / 2), y = Math.round((ch - h) / 2);
-  const rad = Math.round(state.rad * Math.max(0.75, unit) * scale);
+  const rad = Math.round(st.rad * Math.max(0.75, unit) * scale);
   return { cw, ch, x, y, w, h, rad };
 }
 
@@ -209,7 +209,8 @@ async function renderTo(cv, { forExport = false } = {}) {
   if (!srcBmp) return false;
   const myBmp = srcBmp;
   const mySeq = forExport ? renderSeq : ++renderSeq;
-  const L = computeLayout(myBmp.width, myBmp.height);
+  const snap = { ...state, items: state.items.map((x) => ({ ...x })) };
+  const L = computeLayout(myBmp.width, myBmp.height, snap);
   const prevScale = forExport ? 1 : Math.min(1, 1400 / Math.max(L.cw, L.ch));
   const W = Math.max(2, Math.round(L.cw * prevScale));
   const H = Math.max(2, Math.round(L.ch * prevScale));
@@ -217,12 +218,12 @@ async function renderTo(cv, { forExport = false } = {}) {
 
   // Preparar fondo (async) antes de tocar el canvas para evitar estados intermedios si se cierra/reabre
   let bgBmp = null;
-  if (BG_PRESETS[state.bg] || state.bg === 'image') {
-    const key = `${state.bg}:${W}x${H}`;
+  if (BG_PRESETS[snap.bg] || snap.bg === 'image') {
+    const key = `${snap.bg}:${W}x${H}`;
     if (bgCache && bgCache.key === key) {
       bgBmp = bgCache.bmp;
     } else {
-      const art = await renderBackground(state.bg, W, H).catch(() => null);
+      const art = await renderBackground(snap.bg, W, H).catch(() => null);
       if (!open || srcBmp !== myBmp || (!forExport && mySeq !== renderSeq)) {
         if (art) { URL.revokeObjectURL(art.url); art.bitmap.close(); }
         return false;
@@ -244,17 +245,17 @@ async function renderTo(cv, { forExport = false } = {}) {
   if (!forExport) lastImgRect = { x: rx, y: ry, w: rw, h: rh, cw: W, ch: H };
 
   // 1) Fondo
-  if (state.bg === 'transparent') {
+  if (snap.bg === 'transparent') {
     if (!forExport) drawChecker(g, W, H);
   } else if (bgBmp) {
     g.drawImage(bgBmp, 0, 0, W, H);
   } else {
-    g.fillStyle = state.bg;
+    g.fillStyle = snap.bg;
     g.fillRect(0, 0, W, H);
   }
 
   // 2) Sombra de estudio multicapa
-  if (state.shadow && state.pad > 0) {
+  if (snap.shadow && snap.pad > 0) {
     g.save();
     g.shadowColor = 'rgba(0, 0, 0, .34)';
     g.shadowBlur = Math.max(16, rw * 0.085);
@@ -273,7 +274,7 @@ async function renderTo(cv, { forExport = false } = {}) {
   g.clip();
   g.drawImage(myBmp, rx, ry, rw, rh);
 
-  const all = drag ? [...state.items, drag] : state.items;
+  const all = !forExport && drag ? [...snap.items, drag] : snap.items;
   for (const it of all) {
     if (it.k !== 'blur') continue;
     const x0 = rx + Math.min(it.x0, it.x1) * rw, y0 = ry + Math.min(it.y0, it.y1) * rh;

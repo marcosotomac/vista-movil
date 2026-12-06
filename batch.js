@@ -194,9 +194,9 @@ async function startBatch() {
     }
   } finally {
     stream.getTracks().forEach((t) => t.stop());
+    await ctx.applyVariant(pane, orig).catch(() => {});
     running = null;
     updatePill(0, 0);
-    await ctx.applyVariant(pane, orig).catch(() => {});
     if (state.cancelled) toast(`Lote detenido · ${state.saved} ${state.saved === 1 ? 'video guardado' : 'videos guardados'}`);
     else toast(`Lote completado · ${state.saved} ${state.saved === 1 ? 'video guardado' : 'videos guardados'}`);
   }

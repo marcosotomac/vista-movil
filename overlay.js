@@ -89,17 +89,20 @@ async function setImage(p, blob) {
 }
 
 async function show(p, blob, opts) {
+  const seq = (p.ovlSeq = (p.ovlSeq || 0) + 1);
   const prevUrl = p.ovl?.url || null;
   const url = URL.createObjectURL(blob);
   const img = $('img', p.ovlLayer);
   img.src = url;
   try { await img.decode(); } catch {
-    toast('No se pudo abrir la imagen');
     URL.revokeObjectURL(url);
+    if (p.ovlSeq !== seq) return;
+    toast('No se pudo abrir la imagen');
     if (prevUrl) img.src = prevUrl;
     else img.removeAttribute('src');
     return;
   }
+  if (p.ovlSeq !== seq) { URL.revokeObjectURL(url); return; }
   if (prevUrl) URL.revokeObjectURL(prevUrl);
   p.ovl = { ...opts, blob, url, name: blob.name || 'Diseño', w: img.naturalWidth, h: img.naturalHeight };
   p.ovlBtn.classList.add('has');

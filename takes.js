@@ -561,8 +561,8 @@ export async function runTakeForBatch(take, pane, { reset = true } = {}) {
   }
   run.t0 = performance.now();
   await runSteps(run);
+  if (!run.cancelled) await sleep(450);
   const ok = !run.cancelled;
-  if (ok) await sleep(450);
   finishPlay(run, !ok);
   return ok;
 }

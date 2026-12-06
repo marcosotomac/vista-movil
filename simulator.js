@@ -954,12 +954,12 @@ async function captureFullPage(p) {
   fullShotBusy = true;
   closePopovers();
   const maxS = Math.min(1, (stage.clientHeight - 24) / p.H, (stage.clientWidth - 24) / p.W);
-  const boosted = maxS > p.scale + 0.01;
-  if (boosted) { p.frozenScale = maxS; applyScale(p); }
+  const adjusted = Math.abs(maxS - p.scale) > 0.01;
+  if (adjusted) { p.frozenScale = maxS; applyScale(p); }
   document.body.classList.add('capturing', 'fullshot');
   p.screen.scrollIntoView({ block: 'center', inline: 'center' });
   await nextFrame();
-  if (boosted) await wait(120);
+  if (adjusted) await wait(120);
 
   const captureSlice = async () => {
     const dataUrl = await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'png' });
@@ -1022,7 +1022,7 @@ async function captureFullPage(p) {
   } finally {
     if (prepped) p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'fullshot-end' }, '*');
     document.body.classList.remove('capturing', 'fullshot');
-    if (boosted) { p.frozenScale = 0; applyScale(p); }
+    if (adjusted) { p.frozenScale = 0; applyScale(p); }
     fullShotBusy = false;
   }
 }
@@ -1729,7 +1729,7 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName }) {
       const gen = new MediaStreamTrackGenerator({ kind: 'video' });
       const bgKind = effectiveBg(o, kind);
       if (fmt && bgKind !== 'auto' && bgKind !== 'blur') rec.bgArt = await renderBackground(bgKind, fmt[0], fmt[1]).catch(() => null);
-      if (!rec) return false;
+      if (!rec || rec.stopRequested) return false;
       const worker = new Worker('rec-worker.js');
       rec.worker = worker;
       rec.gen = gen;
@@ -1749,7 +1749,7 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName }) {
     }
     setPointerTracking();
     await wait(250);
-    if (!rec) return false;
+    if (!rec || rec.stopRequested) return false;
 
     const types = canCompose
       ? ['video/mp4;codecs=avc1.640033,mp4a.40.2', 'video/mp4;codecs=avc1.640033', 'video/webm;codecs=vp9,opus', 'video/webm']
