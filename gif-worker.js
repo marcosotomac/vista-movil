@@ -136,13 +136,14 @@ class GifWriter {
     while (rem > 0) {
       const d = Math.min(65535, rem);
       rem -= d;
-      // control gráfico: no desechar, transparencia en el índice 255
-      this.parts.push(new Uint8Array([0x21, 0xf9, 0x04, 0x05, d & 255, d >> 8, TRANSPARENT, 0]));
       if (first) {
+        // control gráfico: no desechar, transparencia en el índice 255
+        this.parts.push(new Uint8Array([0x21, 0xf9, 0x04, 0x05, d & 255, d >> 8, TRANSPARENT, 0]));
         this.parts.push(new Uint8Array(this.pending.body));
         first = false;
       } else {
-        // fotograma 1×1 transparente para extender pausas > 655 s sin desbordar uint16
+        // fotograma 1×1 transparente (índice 1 en tabla local de 2 entradas) para pausas > 655 s sin desbordar uint16
+        this.parts.push(new Uint8Array([0x21, 0xf9, 0x04, 0x05, d & 255, d >> 8, 1, 0]));
         const pad = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 0, 2];
         lzw(new Uint8Array([1]), 2, pad);
         this.parts.push(new Uint8Array(pad));

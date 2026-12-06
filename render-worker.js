@@ -94,7 +94,7 @@ async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
   const bitrate = Math.round(Math.min(30e6, Math.max(6e6, ((bytes * 8) / Math.max(0.5, srcDur)) * 1.15)));
   const ecfg = {
     codec: dcfg.codec, width: vt.width, height: vt.height, bitrate, framerate: FPS,
-    avc: { format: 'avc' }, latencyMode: 'quality', bitrateMode: 'variable',
+    avc: { format: 'avc' }, latencyMode: 'realtime', bitrateMode: 'variable',
   };
   if (!(await VideoEncoder.isConfigSupported(ecfg).catch(() => ({}))).supported) {
     ecfg.codec = 'avc1.640033';
@@ -120,9 +120,12 @@ async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
   let heldT = -Infinity;
   let lastOut = -Infinity, lastKey = -Infinity;
   let seg = 0;              // primer tramo que todavía no empezó en la salida
+  const minStep = 1 / FPS;
   const emit = (frame, tOut, srcT, force = false) => {
-    if (!force && tOut < lastOut + 1 / FPS - 0.002) return; // a 4× sobran fotogramas: como máximo 60 por segundo de salida
-    if (force && tOut <= lastOut) tOut = lastOut + 0.001;
+    if (tOut < lastOut + minStep - 0.0005) {
+      if (!force) return; // a 4× sobran fotogramas: como máximo 60 por segundo de salida
+      tOut = lastOut + minStep;
+    }
     const key = tOut - lastKey >= KEY_EVERY;
     let f;
     if (hasZoom) {
@@ -151,31 +154,34 @@ async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
       emit(frame, s.o0 + (st - s.s0) / s.speed, st);
     }
   };
-  const advanceHeldUntil = (limitT) => {
-    if (!held) return;
-    // primero completa cualquier tramo ya iniciado que solape [heldT, limitT]
+  const advanceHeldUntil = (limitT, fallbackFrame = null) => {
+    const srcFrame = held || fallbackFrame;
+    if (!srcFrame) return;
+    const baseT = held ? heldT : first;
+    // primero completa cualquier tramo ya iniciado que solape [baseT, limitT]
     if (seg > 0) {
       const prev = tl.segs[seg - 1];
-      const a = Math.max(heldT, prev.s0), b = Math.min(limitT, prev.s1);
-      if (b > a) fillSegZoom(held, prev, a, b);
+      const a = Math.max(baseT, prev.s0), b = Math.min(limitT, prev.s1);
+      if (b > a) fillSegZoom(srcFrame, prev, a, b);
     }
     // luego avanza los tramos nuevos que comienzan antes de limitT, respetando cortes y orden temporal
-    while (seg < tl.segs.length && tl.segs[seg].s0 < limitT) {
+    while (seg < tl.segs.length && tl.segs[seg].s0 < limitT - 0.0005) {
       const s = tl.segs[seg];
       const jumped = seg > 0 && s.s0 > tl.segs[seg - 1].s1 + 0.001;
-      emit(held, s.o0, s.s0, jumped);
+      emit(srcFrame, s.o0, s.s0, jumped || !held);
       const b = Math.min(limitT, s.s1);
-      if (b > s.s0) fillSegZoom(held, s, s.s0, b);
+      if (b > s.s0) fillSegZoom(srcFrame, s, s.s0, b);
       seg++;
     }
   };
   const decoder = new VideoDecoder({
     output: (frame) => {
       const t = frame.timestamp / 1e6;
-      advanceHeldUntil(t);
-      while (seg < tl.segs.length && tl.segs[seg].s0 <= t) seg++;
+      advanceHeldUntil(t, frame);
+      let startsSeg = false;
+      while (seg < tl.segs.length && tl.segs[seg].s0 <= t + 0.0005) { startsSeg = true; seg++; }
       const tOut = tl.at(t);
-      if (tOut != null) emit(frame, tOut, t);
+      if (tOut != null) emit(frame, tOut, t, startsSeg);
       held?.close();
       held = frame;
       heldT = t;
@@ -215,12 +221,22 @@ async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
   if (failure) throw failure;
   if (!out.length || !avcC) throw new Error('El codificador no devolvió video');
 
-  out.sort((p, q) => p.ts - q.ts);
+  // Sin fotogramas B (latencyMode: 'realtime'), el orden de salida es el orden de decodificación;
+  // garantizamos dts estrictamente creciente para el muxer MP4.
   const end = Math.round(tl.total * VTS);
+  const frameTicks = Math.round(VTS / FPS);
+  const dtsList = [];
+  let prevDts = -frameTicks;
+  for (const c of out) {
+    let dts = Math.max(0, Math.round((c.ts / 1e6) * VTS));
+    if (dts < prevDts + frameTicks) dts = prevDts + frameTicks;
+    prevDts = dts;
+    dtsList.push(dts);
+  }
   const samples = out.map((c, k) => {
-    const dts = Math.round((c.ts / 1e6) * VTS);
-    const next = k + 1 < out.length ? Math.round((out[k + 1].ts / 1e6) * VTS) : end;
-    return { dts, dur: Math.max(1, next - dts), key: c.key, data: c.data };
+    const dts = dtsList[k];
+    const next = k + 1 < out.length ? dtsList[k + 1] : Math.max(end, dts + frameTicks);
+    return { dts, dur: Math.max(frameTicks, next - dts), key: c.key, data: c.data };
   });
   return {
     track: {

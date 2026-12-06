@@ -132,79 +132,87 @@ async function openPrecise(p) {
   const win = await chrome.windows.create({ url: 'about:blank', type: 'popup', width: w + 16, height: h + 90, focused: true });
   const tabId = win.tabs[0].id;
   const target = { tabId };
-  await chrome.debugger.attach(target, '1.3');
-  const send = (method, params) => chrome.debugger.sendCommand(target, method, params);
-
-  // Ajusta la ventana para que el área de la página mida exactamente el viewport escalado
+  let attached = false;
   try {
-    const r = await send('Runtime.evaluate', { expression: '[innerWidth, innerHeight]', returnByValue: true });
-    const [iw, ih] = r.result.value;
-    const cur = await chrome.windows.get(win.id);
-    await chrome.windows.update(win.id, { width: cur.width + (w - iw), height: cur.height + (h - ih) });
-  } catch {}
+    await chrome.debugger.attach(target, '1.3');
+    attached = true;
+    const send = (method, params) => chrome.debugger.sendCommand(target, method, params);
 
-  await send('Emulation.setDeviceMetricsOverride', {
-    width: p.vw,
-    height: p.vh,
-    deviceScaleFactor: p.dpr,
-    mobile: p.mobile,
-    scale,
-    screenWidth: p.sw,
-    screenHeight: p.sh,
-    screenOrientation: { type: p.sw > p.sh ? 'landscapePrimary' : 'portraitPrimary', angle: p.land ? 90 : 0 },
-  });
-  if (p.env?.fold) {
-    // Plegables: postura y pliegue reales, así también responden las media queries CSS
-    // (device-posture, horizontal/vertical-viewport-segments)
-    try { await send('Emulation.setDevicePostureOverride', { posture: { type: p.env.posture } }); } catch {}
-    const seg = p.env.segs;
-    if (seg) {
-      const vertical = seg[0][1] === seg[1][1];
+    // Ajusta la ventana para que el área de la página mida exactamente el viewport escalado
+    try {
+      const r = await send('Runtime.evaluate', { expression: '[innerWidth, innerHeight]', returnByValue: true });
+      const [iw, ih] = r.result.value;
+      const cur = await chrome.windows.get(win.id);
+      await chrome.windows.update(win.id, { width: cur.width + (w - iw), height: cur.height + (h - ih) });
+    } catch {}
+
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: p.vw,
+      height: p.vh,
+      deviceScaleFactor: p.dpr,
+      mobile: p.mobile,
+      scale,
+      screenWidth: p.sw,
+      screenHeight: p.sh,
+      screenOrientation: { type: p.sw > p.sh ? 'landscapePrimary' : 'portraitPrimary', angle: p.land ? 90 : 0 },
+    });
+    if (p.env?.fold) {
+      // Plegables: postura y pliegue reales, así también responden las media queries CSS
+      // (device-posture, horizontal/vertical-viewport-segments)
+      try { await send('Emulation.setDevicePostureOverride', { posture: { type: p.env.posture } }); } catch {}
+      const seg = p.env.segs;
+      if (seg) {
+        const vertical = seg[0][1] === seg[1][1];
+        try {
+          await send('Emulation.setDisplayFeaturesOverride', {
+            features: [{ orientation: vertical ? 'vertical' : 'horizontal', offset: vertical ? seg[1][0] : seg[1][1], maskLength: 0 }],
+          });
+        } catch {}
+      }
+    }
+    if (p.touchDevice) {
+      await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      if (p.touch) await send('Emulation.setEmitTouchEventsForMouse', { enabled: true, configuration: 'mobile' });
+    }
+    await send('Network.enable');
+    const ua = { userAgent: p.ua || navigator.userAgent, platform: p.platform || '' };
+    if (p.lang) {
+      ua.acceptLanguage = `${p.lang},${p.lang.split('-')[0]};q=0.9`;
+      try { await send('Emulation.setLocaleOverride', { locale: p.lang.replace('-', '_') }); } catch {}
+    }
+    if (p.tz) { try { await send('Emulation.setTimezoneOverride', { timezoneId: p.tz }); } catch {} }
+    if (p.vision && p.vision !== 'none') { try { await send('Emulation.setEmulatedVisionDeficiency', { type: p.vision }); } catch {} }
+    if (p.geo) {
+      await send('Emulation.setGeolocationOverride', { latitude: p.geo.lat, longitude: p.geo.lng, accuracy: 12 });
       try {
-        await send('Emulation.setDisplayFeaturesOverride', {
-          features: [{ orientation: vertical ? 'vertical' : 'horizontal', offset: vertical ? seg[1][0] : seg[1][1], maskLength: 0 }],
-        });
+        await chrome.debugger.sendCommand(target, 'Browser.grantPermissions', { permissions: ['geolocation'], origin: new URL(p.url).origin });
       } catch {}
     }
+    if (p.uaData) {
+      ua.userAgentMetadata = {
+        brands: p.uaData.brands,
+        fullVersionList: p.uaData.brands.map((b) => ({ brand: b.brand, version: b.brand.startsWith('Not') ? b.version + '.0.0.0' : p.uaData.fullVersion })),
+        fullVersion: p.uaData.fullVersion,
+        platform: p.uaData.platform,
+        platformVersion: p.uaData.platformVersion,
+        architecture: '',
+        model: p.uaData.model,
+        mobile: p.uaData.mobile,
+      };
+    }
+    if (p.ua || p.lang) await send('Network.setUserAgentOverride', ua);
+    if (p.scheme && p.scheme !== 'auto') {
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: p.scheme }] });
+    }
+    const net = NETWORK[p.net];
+    if (net) await send('Network.emulateNetworkConditions', net);
+    if (p.cpu > 1) await send('Emulation.setCPUThrottlingRate', { rate: p.cpu });
+    await send('Page.navigate', { url: p.url });
+  } catch (err) {
+    if (attached) await chrome.debugger.detach(target).catch(() => {});
+    await chrome.windows.remove(win.id).catch(() => {});
+    throw err;
   }
-  if (p.touchDevice) {
-    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    if (p.touch) await send('Emulation.setEmitTouchEventsForMouse', { enabled: true, configuration: 'mobile' });
-  }
-  await send('Network.enable');
-  const ua = { userAgent: p.ua || navigator.userAgent, platform: p.platform || '' };
-  if (p.lang) {
-    ua.acceptLanguage = `${p.lang},${p.lang.split('-')[0]};q=0.9`;
-    try { await send('Emulation.setLocaleOverride', { locale: p.lang.replace('-', '_') }); } catch {}
-  }
-  if (p.tz) { try { await send('Emulation.setTimezoneOverride', { timezoneId: p.tz }); } catch {} }
-  if (p.vision && p.vision !== 'none') { try { await send('Emulation.setEmulatedVisionDeficiency', { type: p.vision }); } catch {} }
-  if (p.geo) {
-    await send('Emulation.setGeolocationOverride', { latitude: p.geo.lat, longitude: p.geo.lng, accuracy: 12 });
-    try {
-      await chrome.debugger.sendCommand(target, 'Browser.grantPermissions', { permissions: ['geolocation'], origin: new URL(p.url).origin });
-    } catch {}
-  }
-  if (p.uaData) {
-    ua.userAgentMetadata = {
-      brands: p.uaData.brands,
-      fullVersionList: p.uaData.brands.map((b) => ({ brand: b.brand, version: b.brand.startsWith('Not') ? b.version + '.0.0.0' : p.uaData.fullVersion })),
-      fullVersion: p.uaData.fullVersion,
-      platform: p.uaData.platform,
-      platformVersion: p.uaData.platformVersion,
-      architecture: '',
-      model: p.uaData.model,
-      mobile: p.uaData.mobile,
-    };
-  }
-  if (p.ua || p.lang) await send('Network.setUserAgentOverride', ua);
-  if (p.scheme && p.scheme !== 'auto') {
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: p.scheme }] });
-  }
-  const net = NETWORK[p.net];
-  if (net) await send('Network.emulateNetworkConditions', net);
-  if (p.cpu > 1) await send('Emulation.setCPUThrottlingRate', { rate: p.cpu });
-  await send('Page.navigate', { url: p.url });
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {

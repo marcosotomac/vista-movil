@@ -48,10 +48,10 @@ export function segmentsOf({ A, B, cuts = [], idle = [], speedOn = false }) {
     }
     if (y - t > EPS) out.push({ s0: t, s1: y, speed: 1 });
   }
-  // tramos consecutivos a la misma velocidad se funden (un corte que cae dentro de una pausa, por ejemplo)
+  // tramos consecutivos de igual velocidad se funden solo si eran contiguos (sin corte en medio)
   return out.filter((s) => s.s1 - s.s0 > EPS).reduce((acc, s) => {
     const l = acc.at(-1);
-    if (l && l.speed === s.speed && Math.abs(l.s1 - s.s0) < EPS) l.s1 = s.s1; else acc.push({ ...s });
+    if (l && l.speed === s.speed && Math.abs(l.s1 - s.s0) < 0.0005) l.s1 = s.s1; else acc.push({ ...s });
     return acc;
   }, []);
 }
