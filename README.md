@@ -115,7 +115,7 @@ Graba el dispositivo, solo la pantalla o todos los paneles. El video sale compue
 #### Antes de grabar
 - **Qué grabar:** dispositivo, solo pantalla o todos los paneles.
 - **Formato:** original, `9:16` (1080×1920), `1:1` (1440×1440) o `16:9` (1920×1080).
-- **Fondo:** presets Niebla, Arena, Salvia, Océano y Grafito, imagen propia o desenfoque en vivo.
+- **Fondo:** 15 fondos generados a la resolución exacta del video (sobrios como Niebla u Océano y degradados de malla como Aurora, Atardecer o Lavanda), imagen propia o desenfoque en vivo.
 - **Cámara y micrófono:** burbuja de cámara arrastrable y mezcla de audio de la pestaña con tu voz y limitador suave.
 - **Teclas en pantalla:** muestra los atajos que pulsas durante la demo.
 - **Cursor suavizado:** el dedo se dibuja en el video con trayectoria suave, onda al tocar y estela de movimiento; el temblor de la mano desaparece.
@@ -142,6 +142,8 @@ Graba el dispositivo, solo la pantalla o todos los paneles. El video sale compue
 | Acelerar pausas 4× | Detecta los tramos sin actividad y protege los que tienen voz |
 | Zoom manual | <kbd>Z</kbd> añade un keyframe de zoom que puedes mover y ajustar |
 | Exportar | **Guardar video** (MP4 H.264 + AAC), **GIF**, fotograma PNG, compartir o arrastrar el archivo fuera |
+
+El panel **Estilo** (`E`) recompone el video desde la captura cruda: cambia fondo, formato, márgenes, esquinas, sombra, zoom automático (bloques editables en la línea de tiempo), 3D, cursor y cámara sin volver a grabar, y elige la resolución de salida hasta 4K. `compose-worker.js` usa el mismo compositor que la grabación en vivo.
 
 Sin cambios, el MP4 se re-empaqueta al instante sin recodificar. Con cortes, aceleración o zoom, `render-worker.js` lo recodifica con WebCodecs.
 
@@ -207,6 +209,7 @@ Carga la carpeta en `chrome://extensions` y abre cualquier pestaña en el simula
   <tr><td><kbd>X</kbd></td><td>Rayos X</td><td><kbd>T</kbd></td><td>Tomas repetibles</td></tr>
   <tr><td><kbd>I</kbd></td><td>Inspector</td><td><kbd>⌘</kbd><kbd>Z</kbd></td><td>Deshacer trazo o censura</td></tr>
   <tr><td><kbd>⇧</kbd><kbd>N</kbd></td><td>Notificación push</td><td><kbd>Esc</kbd></td><td>Cerrar, cancelar o salir del modo activo</td></tr>
+  <tr><td></td><td></td><td><kbd>E</kbd></td><td>Estilo del video en el editor</td></tr>
 </table>
 
 ---
