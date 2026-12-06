@@ -1,0 +1,52 @@
+name: Reportar un bug
+description: Informa de un error visual, de grabación, simulación o exportación en Vista Móvil
+title: '[Bug]: '
+labels: ['bug']
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área afectada
+      options:
+        - Simulador / Dispositivos
+        - Estudio de grabación (60 fps / 3D / Audio)
+        - Editor de video (Recorte / 4× / Zoom / MP4 / GIF)
+        - Estudio de capturas / Página completa / Cortina
+        - Inspector Dev Mode / X-Ray / Privacidad
+        - Tomas repetibles / Lote / Playwright
+        - Paleta ⌘K / Push Simulator / Otro
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Navegador y sistema operativo
+      placeholder: 'Ej. Helium 0.x / Chrome 135 en macOS 15 (Apple Silicon)'
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducir
+      placeholder: |
+        1. Abrir Vista Móvil en...
+        2. Activar...
+        3. Observar...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportamiento esperado vs. actual
+      placeholder: Qué esperabas que ocurriera y qué ocurrió realmente.
+    validations:
+      required: true
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Capturas, video o errores de consola (opcional)
+      placeholder: Pega aquí capturas o mensajes de consola si los hay.

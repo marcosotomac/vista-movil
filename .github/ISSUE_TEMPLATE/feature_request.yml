@@ -1,0 +1,26 @@
+name: Sugerir mejora
+description: Propón una nueva función o mejora de experiencia para Vista Móvil
+title: '[Feature]: '
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: ¿Qué problema resuelve?
+      placeholder: Describe el caso de uso o fricción en tu flujo móvil/grabación.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+      placeholder: Cómo imaginas que debería funcionar o verse en la interfaz.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas o referencias (opcional)
+      placeholder: Ejemplos de herramientas nativas (Screen Studio, Recordly, Figma, etc.).

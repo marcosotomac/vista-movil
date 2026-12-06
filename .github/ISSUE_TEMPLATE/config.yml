@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Reportar vulnerabilidad de seguridad
+    url: https://github.com/marcosotomac/vista-movil/security/advisories/new
+    about: Usa GitHub Security Advisories para reportes confidenciales de seguridad.
