@@ -7,6 +7,10 @@
 import { SmoothCursor, MotionBlur, cameraBlur, rippleEase, smoothstep, CURSOR, SHUTTER } from './motion.js';
 
 let W = 0, H = 0;           // tamaño del lienzo (0 = el de la captura)
+// Tope de píxeles por fotograma con «Original»: el H.264 por hardware no sostiene 60 fps por
+// encima de ~3,3 MP (medido en Apple M3: 3140 × 2112 sale a 20–25 fps). Los teléfonos quedan
+// por debajo; un escritorio grande se escala con filtro de alta calidad y va a 60 fps reales.
+export const MAX_PX = 3.3e6;
 let round = 0;              // radio de las esquinas (fracción del ancho) cuando se graba solo la pantalla
 let bg = '#e8e8eb';
 let bgImg = null;            // fondo pintado (degradado o imagen) al tamaño del lienzo
@@ -72,7 +76,11 @@ function layout() {
 
 function ensureCanvas() {
   if (canvas) return false;
-  if (!W || !H) { const { sw, sh } = srcRect(); W = Math.max(2, Math.round(sw) & ~1); H = Math.max(2, Math.round(sh) & ~1); }
+  if (!W || !H) {
+    const { sw, sh } = srcRect();
+    const k = Math.min(1, Math.sqrt(MAX_PX / (sw * sh)));
+    W = Math.max(2, Math.round(sw * k) & ~1); H = Math.max(2, Math.round(sh * k) & ~1);
+  }
   canvas = new OffscreenCanvas(W, H);
   ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
   ctx.imageSmoothingQuality = 'high';
@@ -96,10 +104,17 @@ function toCanvas(nx, ny) {
 
 function focus(m, now) {
   if (!src || !canvas) return;
-  if (cursorOn) {
-    const [x, y] = m.phase === 'out' ? [0, 0] : toCanvas(m.x, m.y);
-    if (m.phase !== 'out' && (m.phase !== 'hover' || Math.hypot(x - K.tx, y - K.ty) > 0.5)) lastMove = now;
-    K.input(m.phase, x, y, (m.r || 0) * layout().w * cursorK, now, m.src ?? null);
+  // indicador de toque como en las grabaciones de iOS/Android: solo mientras el dedo toca la pantalla
+  // (nada que persiga al puntero) y nunca en escritorio, donde la flecha real ya sale en la captura
+  if (cursorOn && m.touch !== false) {
+    const sid = m.src ?? null;
+    if (m.phase === 'hover' || m.phase === 'out') K.input('out', 0, 0, 0, now, sid);
+    else {
+      const [x, y] = toCanvas(m.x, m.y);
+      lastMove = now;
+      K.input(m.phase, x, y, (m.r || 0) * layout().w * cursorK, now, sid);
+      if (m.phase === 'up') K.input('out', 0, 0, 0, now, sid);
+    }
     dirty = true;
   }
   if (m.phase === 'out') return;

@@ -1,9 +1,10 @@
 // Grabación en vivo. Corre en un worker para que la interfaz no pierda ni un frame.
 // Recibe los frames del dispositivo capturado, los compone con compositor.js y los entrega a una
 // pista de video a 60 fps. En paralelo guarda la «toma» para el editor: la captura cruda
-// codificada por hardware y un registro de eventos (toques, teclas, burbuja) con el mismo reloj,
+// codificada por software (para no competir con MediaRecorder) y un registro de eventos (toques, teclas, burbuja) con el mismo reloj,
 // así el editor puede recomponer el video con otro estilo sin volver a grabar.
 import * as K from './compositor.js';
+import { MAX_PX } from './compositor.js';
 
 let writer = null;
 let inflight = 0;            // frames entregados al codificador y aún sin confirmar
@@ -22,12 +23,15 @@ let base = null;            // parámetros con los que se grabó
 // Codificador de una fuente (pantalla o cámara). Si un fotograma llega con otro tamaño (la ventana
 // cambió), se escala al primero: la toma tiene un solo formato y el editor la decodifica de corrido.
 function rawTrack(fps, bpp) {
-  const t = { enc: null, w: 0, h: 0, avcC: null, chunks: [], lastKey: -1e9, failed: false, cv: null };
+  const t = { enc: null, w: 0, h: 0, avcC: null, chunks: [], lastKey: -1e9, lastTs: -1e9, failed: false, cv: null };
   t.push = (f, now) => {
     if (t.failed || stopped) return;
     try {
       if (!t.enc) {
-        t.w = f.displayWidth & ~1; t.h = f.displayHeight & ~1;
+        // mismo tope que el video en vivo. Se codifica por software: un segundo codificador por
+        // hardware compite con el de MediaRecorder y este pierde fotogramas durante segundos.
+        const k = Math.min(1, Math.sqrt(MAX_PX / (f.displayWidth * f.displayHeight)));
+        t.w = Math.round(f.displayWidth * k) & ~1; t.h = Math.round(f.displayHeight * k) & ~1;
         if (t.w < 2 || t.h < 2) return;
         t.enc = new VideoEncoder({
           output: (chunk, meta) => {
@@ -41,18 +45,24 @@ function rawTrack(fps, bpp) {
         t.enc.configure({
           codec: 'avc1.640033', width: t.w, height: t.h, framerate: fps, avc: { format: 'avc' },
           bitrate: Math.round(Math.min(40e6, Math.max(6e6, t.w * t.h * fps * bpp))),
-          bitrateMode: 'variable', latencyMode: 'realtime', hardwareAcceleration: 'prefer-hardware',
+          bitrateMode: 'variable', latencyMode: 'realtime', hardwareAcceleration: 'prefer-software',
         });
       }
       // nunca frena la grabación en vivo: si el codificador va atrasado, este fotograma se omite
       if (t.enc.encodeQueueSize > 3) return;
+      if (now - t.lastTs < 1000 / fps - 3) return;
+      t.lastTs = now;
       const ts = Math.round(now * 1000);
       const key = now - t.lastKey >= KEY_EVERY;
       if (key) t.lastKey = now;
       let frame = f;
       if (f.displayWidth !== t.w || f.displayHeight !== t.h) {
-        t.cv ||= new OffscreenCanvas(t.w, t.h);
-        t.cv.getContext('2d').drawImage(f, 0, 0, t.w, t.h);
+        if (!t.cv) {
+          t.cv = new OffscreenCanvas(t.w, t.h);
+          t.cx = t.cv.getContext('2d', { alpha: false, desynchronized: true });
+          t.cx.imageSmoothingQuality = 'high';
+        }
+        t.cx.drawImage(f, 0, 0, t.w, t.h);
         frame = new VideoFrame(t.cv, { timestamp: ts });
       } else {
         frame = new VideoFrame(f, { timestamp: ts });
@@ -135,7 +145,7 @@ onmessage = async (e) => {
     raf(loop);
   } else if (m.type === 'focus') {
     if (paused) return;
-    log({ k: 'f', phase: m.phase, x: m.x, y: m.y, r: m.r, src: m.src });
+    log({ k: 'f', phase: m.phase, x: m.x, y: m.y, r: m.r, src: m.src, touch: m.touch });
     K.focus(m, clockNow());
   } else if (m.type === 'keys') {
     if (paused) return;

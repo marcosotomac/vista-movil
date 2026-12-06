@@ -6,7 +6,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [
 ## [Sin publicar]
 
 ### Añadido
-- **Edición no destructiva del estilo:** la grabación guarda también la captura cruda (H.264 por hardware) y un registro de toques, teclas y cámara. En el editor, el panel **Estilo** (`E`) cambia formato, fondo, margen, esquinas, sombra, zoom automático, 3D, cursor (tamaño y ocultar en reposo), desenfoque, teclas y cámara sin volver a grabar: vista previa al instante y recomposición completa a 60 fps.
+- **Edición no destructiva del estilo:** la grabación guarda también la captura cruda (H.264) y un registro de toques, teclas y cámara. En el editor, el panel **Estilo** (`E`) cambia formato, fondo, margen, esquinas, sombra, zoom automático, 3D, cursor (tamaño y ocultar en reposo), desenfoque, teclas y cámara sin volver a grabar: vista previa al instante y recomposición completa a 60 fps.
 - **Zoom automático editable:** los zooms que salen de los toques aparecen como bloques «Auto» en la línea de tiempo; se mueven, se alargan, cambian de intensidad o se borran.
 - **Resolución de exportación:** 720p, 1080p, 1440p o 4K. Por defecto, la menor en la que la captura sale 1:1 sin reescalar; el codificador usa ~0,2 bits por píxel (hasta 80 Mbps) y el nivel H.264 5.2 para 4K a 60 fps.
 - **Volumen normalizado:** al abrir el editor, el audio se mide según ITU-R BS.1770 y se lleva a −16 LUFS (hasta +12 dB) con un limitador con anticipación que deja los picos bajo −1 dBFS. Se compensa el retardo del códec AAC (la sincronía queda a 0,1 ms del original) y, si el audio ya está en su punto, no se recodifica.
@@ -18,6 +18,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [
 - Las webs dentro de teléfonos y tablets ya no aplican estilos `@media (hover: hover)` ni `(pointer: fine)`, igual que en un dispositivo táctil real.
 
 ### Corregido
+- **Grabación fluida en todos los dispositivos:** escritorios grandes salían a 20–25 fps porque el H.264 por hardware no sostiene 60 fps sobre ~3,3 MP. Con «Original», el lienzo se limita a ~3,3 MP (escalado de alta calidad) y la captura cruda del editor se codifica por software para no competir con MediaRecorder. Medido en Apple M3: ~58 fps en iPhone, Pixel, iPad Pro 13, MacBook Pro 16 y monitor QHD.
+- **Indicador de toque:** el círculo ya no persigue al puntero. En teléfonos y tablets aparece solo mientras se toca, como en las grabaciones de iOS/Android; en escritorio no se dibuja, porque la flecha real ya sale en la captura.
 - Al grabar con varios paneles, Chromium ampliaba la captura y los iframes se maquetaban 1,25–1,5 veces más anchos (402 → 618 px). Ahora la captura se pide al tamaño exacto del dispositivo: el video sale píxel a píxel y la web se ve con su ancho real.
 - Bitrate de grabación y exportación con techo de 40 Mbps por resolución. La exportación con zoom ya no usa solo el promedio del original (≈2 Mbps en tomas quietas), que dejaba bloques al mover la cámara.
 - Las rampas de zoom del editor salían con huecos de 26–33 ms cuando la grabación tenía frames muy juntos; ahora salen a 60 fps exactos.

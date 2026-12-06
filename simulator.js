@@ -1594,7 +1594,7 @@ async function beginRecording(spec) {
     : ['video/mp4;codecs=avc3.640033,mp4a.40.2', 'video/mp4;codecs=avc3.640033', 'video/webm;codecs=vp9,opus', 'video/webm'];
   const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
   const r = target.getBoundingClientRect();
-  const px = fmt ? fmt[0] * fmt[1] : r.width * r.height * devicePixelRatio * devicePixelRatio;
+  const px = fmt ? fmt[0] * fmt[1] : Math.min(3.3e6, r.width * r.height * devicePixelRatio * devicePixelRatio);
   const videoBitsPerSecond = recBitrate(px);
   const audio = mixAudio(stream.getAudioTracks()[0], media?.getAudioTracks()[0]);
   const mr = new MediaRecorder(new MediaStream([videoTrack, ...audio]), { mimeType, videoBitsPerSecond, audioBitsPerSecond: 192000 });
@@ -1735,7 +1735,7 @@ function feedFocus(p, x, y, down) {
     return;
   }
   // r: radio del indicador (19 px de la interfaz) en unidades normalizadas de la captura
-  rec.worker.postMessage({ type: 'focus', phase, x: nx, y: ny, r: 19 * g.kx, src: p.uid });
+  rec.worker.postMessage({ type: 'focus', phase, x: nx, y: ny, r: 19 * g.kx, src: p.uid, touch: p.os !== 'desktop' });
 }
 
 /* Teclas en pantalla: el compositor las dibuja en el video; aquí, la misma píldora sobre la guía */
@@ -2086,7 +2086,7 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
       : ['video/mp4;codecs=avc3.640033,mp4a.40.2', 'video/mp4;codecs=avc3.640033', 'video/webm;codecs=vp9,opus', 'video/webm'];
     const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
     const r = target.getBoundingClientRect();
-    const px = fmt ? fmt[0] * fmt[1] : r.width * r.height * devicePixelRatio * devicePixelRatio;
+    const px = fmt ? fmt[0] * fmt[1] : Math.min(3.3e6, r.width * r.height * devicePixelRatio * devicePixelRatio);
     const videoBitsPerSecond = recBitrate(px);
     const mr = new MediaRecorder(new MediaStream([videoTrack, ...(audioTrack ? [audioTrack] : [])]), { mimeType, videoBitsPerSecond });
     const chunks = [];
