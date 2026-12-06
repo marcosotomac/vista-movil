@@ -3,6 +3,7 @@
 // tramos acelerados; un recorte simple se remuxa sin recodificar (mp4.js).
 import { writeMp4, decoderConfig, audioConfig, avcStsd, aacStsd } from './mp4.js';
 import { zoomAt, zoomCrop } from './timeline.js';
+import { MotionBlur, cameraBlur, cropCamera } from './motion.js';
 
 const FPS = 60;
 const VTS = 90000;          // escala de tiempo del video de salida
@@ -37,7 +38,7 @@ function waitQueue(a, b, registerWake) {
   });
 }
 
-async function render({ buffer, tracks, origin, segments, zooms = [] }) {
+async function render({ buffer, tracks, origin, segments, zooms = [], mblur = false }) {
   const tl = timeline(segments);
   if (tl.total <= 0) throw new Error('No queda nada que exportar');
   const vt = tracks.find((t) => t.handler === 'vide');
@@ -47,7 +48,7 @@ async function render({ buffer, tracks, origin, segments, zooms = [] }) {
     const p = part === 'v' ? f * (at ? 0.85 : 1) : 0.85 + f * 0.15;
     if (p - done > 0.01) { done = p; postMessage({ progress: Math.min(1, p) }); }
   };
-  const video = await renderVideo(buffer, vt, origin, tl, zooms, (f) => progress('v', f));
+  const video = await renderVideo(buffer, vt, origin, tl, zooms, mblur, (f) => progress('v', f));
   let audio = null, audioDropped = false;
   if (at) {
     try {
@@ -79,11 +80,15 @@ async function render({ buffer, tracks, origin, segments, zooms = [] }) {
 
 /* ---------- video ---------- */
 
-async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
+async function renderVideo(buffer, vt, origin, tl, zooms, mblur, progress) {
   const hasZoom = zooms?.length > 0;
   const zCv = hasZoom ? new OffscreenCanvas(vt.width, vt.height) : null;
   const zCtx = zCv ? zCv.getContext('2d') : null;
   if (zCtx) zCtx.imageSmoothingQuality = 'high';
+  // desenfoque de movimiento en las rampas de zoom, igual que la cámara virtual de la grabación
+  const blur = hasZoom && mblur ? new MotionBlur(vt.width, vt.height) : null;
+  const fullCrop = { sx: 0, sy: 0, sw: vt.width, sh: vt.height };
+  let prevCrop = null;
   const dcfg = decoderConfig(vt);
   if (!dcfg) throw new Error('Códec de video no compatible');
   const t0 = origin * vt.timescale;
@@ -120,22 +125,28 @@ async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
   let heldT = -Infinity;
   let lastOut = -Infinity, lastKey = -Infinity;
   let seg = 0;              // primer tramo que todavía no empezó en la salida
-  const minStep = 1 / FPS;
-  const minForced = 0.001; // 1 ms: garantiza monotonicidad en empalmes sin desplazar el corte respecto al audio
   const emit = (frame, tOut, srcT, force = false) => {
-    if (force) {
-      if (tOut < lastOut + minForced) tOut = lastOut + minForced;
-    } else if (tOut < lastOut + minStep - 0.0005) {
-      return; // a 4× sobran fotogramas: como máximo 60 por segundo de salida
-    }
+    // Toda la salida vive en la rejilla exacta de 1/60 s (1500 ticks a 90 kHz). Con tiempos sueltos
+    // los reproductores y ffmpeg deducen una cadencia de 90000 fps y duplican o descartan frames.
+    const q = Math.round(tOut * FPS), lastQ = Math.round(lastOut * FPS);
+    if (q > lastQ) tOut = q / FPS;
+    else if (force) tOut = (lastQ + 1) / FPS; // empalme: el siguiente hueco libre, como mucho 1/60 s después
+    else return; // a 4× sobran fotogramas: como máximo 60 por segundo de salida
     const key = tOut - lastKey >= KEY_EVERY;
     let f;
     if (hasZoom) {
       const z = zoomAt(zooms, srcT);
-      if (z.scale > 1.001) {
-        const { sx, sy, sw, sh } = zoomCrop(z, vt.width, vt.height);
-        zCtx.drawImage(frame, sx, sy, sw, sh, 0, 0, vt.width, vt.height);
-        f = new VideoFrame(zCv, { timestamp: Math.round(tOut * 1e6) });
+      const crop = z.scale > 1.001 ? zoomCrop(z, vt.width, vt.height) : fullCrop;
+      // solo entre frames consecutivos de salida: un empalme de corte no es un movimiento de cámara
+      const dt = tOut - lastOut;
+      const field = blur && prevCrop && !force && crop !== fullCrop
+        ? cameraBlur(cropCamera(prevCrop, vt.width), cropCamera(crop, vt.width), dt, vt.width, vt.height, FPS)
+        : null;
+      prevCrop = crop;
+      if (crop !== fullCrop) {
+        zCtx.drawImage(frame, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, vt.width, vt.height);
+        const out = field ? blur.apply(zCv, field) : null;
+        f = new VideoFrame(out || zCv, { timestamp: Math.round(tOut * 1e6) });
       } else {
         f = new VideoFrame(frame, { timestamp: Math.round(tOut * 1e6) });
       }
@@ -147,13 +158,17 @@ async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
     lastOut = tOut;
     if (key) lastKey = tOut;
   };
-  // En video de tasa variable (pantalla estática), interpola el zoom a 60 fps estrictamente dentro de cada tramo en orden
+  // En video de tasa variable (pantalla estática), interpola el zoom a 60 fps estrictamente dentro de cada tramo en orden.
+  // La rejilla sigue al último frame emitido: si un frame de origen llegó demasiado pronto y se descartó,
+  // el siguiente sale a 1/60 s del anterior y no a 1/60 s del descartado (eso dejaba huecos de 26–33 ms).
   const fillSegZoom = (frame, s, tA, tB) => {
-    if (!hasZoom || !frame || tB - tA < 1 / FPS) return;
+    if (!hasZoom || !frame || !(tB > tA)) return;
     if (!zooms.some((z) => z.b > tA && z.a < tB)) return;
-    const step = (1 / FPS) * s.speed;
-    for (let st = tA + step; st < tB - 0.002; st += step) {
-      emit(frame, s.o0 + (st - s.s0) / s.speed, st);
+    const oA = s.o0 + (tA - s.s0) / s.speed, oB = s.o0 + (tB - s.s0) / s.speed;
+    let to = lastOut + 1 / FPS;
+    if (!(to > oA)) to = oA + 1 / FPS;
+    for (; to < oB - 0.002 / s.speed; to += 1 / FPS) {
+      emit(frame, to, s.s0 + (to - s.o0) * s.speed);
     }
   };
   const advanceHeldUntil = (limitT, fallbackFrame = null) => {
@@ -220,6 +235,7 @@ async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
   await encoder.flush();
   decoder.close();
   encoder.close();
+  blur?.dispose();
   if (failure) throw failure;
   if (!out.length || !avcC) throw new Error('El codificador no devolvió video');
 
