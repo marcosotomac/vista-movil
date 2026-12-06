@@ -1,0 +1,197 @@
+// Grabación en lote multi-versión: ejecuta una Toma repetible sobre una matriz de dispositivos,
+// temas e idiomas reutilizando una sola autorización de captura de pestaña.
+import { $, $$, el, toast, closePopovers } from './ui.js';
+
+let ctx = null;
+let modalTake = null;
+let running = null; // { cancel, total, done }
+
+const QUICK_DEVICES = ['iphone-18-pro', 'iphone-se', 'pixel-11-pro', 'galaxy-s24', 'ipad-air'];
+const THEMES = [
+  { v: 'light', label: 'Claro' },
+  { v: 'dark', label: 'Oscuro' },
+];
+const LANGS = [
+  { v: '', label: 'Actual' },
+  { v: 'es-PE', label: 'Español' },
+  { v: 'en-US', label: 'Inglés' },
+  { v: 'pt-BR', label: 'Portugués' },
+];
+
+export const isBatchRunning = () => !!running;
+
+export function initBatch(c) {
+  ctx = c;
+  const modal = $('#batchmodal');
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) { closeBatch(); return; }
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.a === 'close') { closeBatch(); return; }
+    if (b.dataset.a === 'chip') {
+      b.classList.toggle('on');
+      // mantener al menos 1 seleccionado por grupo
+      const grp = b.parentElement;
+      if (!grp.querySelector('.bm-chip.on')) b.classList.add('on');
+      updateSummary();
+      return;
+    }
+    if (b.dataset.a === 'go') startBatch();
+  });
+  $('#batchstop').addEventListener('click', stopBatch);
+}
+
+export function openBatch(take) {
+  if (running) { toast('Ya hay un lote en curso'); return; }
+  const pane = ctx.activePane();
+  if (!pane) { toast('No hay ningún dispositivo activo'); return; }
+  closePopovers();
+  modalTake = take;
+  const modal = $('#batchmodal');
+  $('.bm-sub', modal).textContent = `${take.name} · ${(take.dur / 1000).toFixed(1)} s`;
+
+  // Dispositivos: el actual seleccionado + opciones populares disponibles
+  const curId = pane.deviceId;
+  const ids = [curId, ...QUICK_DEVICES.filter((id) => id !== curId && ctx.deviceById(id))];
+  const devsEl = $('.bm-chips[data-g="dev"]', modal);
+  devsEl.replaceChildren(...ids.map((id, i) => {
+    const d = ctx.deviceById(id);
+    if (!d) return null;
+    const b = el('button', { className: 'bm-chip' + (i === 0 ? ' on' : ''), textContent: d.name.split(' / ')[0] });
+    b.dataset.a = 'chip';
+    b.dataset.v = id;
+    return b;
+  }).filter(Boolean));
+
+  const curTheme = ctx.currentTheme();
+  const themesEl = $('.bm-chips[data-g="theme"]', modal);
+  themesEl.replaceChildren(...THEMES.map((t) => {
+    const on = curTheme === 'dark' ? t.v === 'dark' : t.v === 'light';
+    const b = el('button', { className: 'bm-chip' + (on ? ' on' : ''), textContent: t.label });
+    b.dataset.a = 'chip';
+    b.dataset.v = t.v;
+    return b;
+  }));
+
+  const curLang = ctx.currentLang();
+  const langsEl = $('.bm-chips[data-g="lang"]', modal);
+  langsEl.replaceChildren(...LANGS.map((l) => {
+    const on = l.v === curLang || (!LANGS.some((x) => x.v === curLang) && l.v === '');
+    const b = el('button', { className: 'bm-chip' + (on ? ' on' : ''), textContent: l.label });
+    b.dataset.a = 'chip';
+    b.dataset.v = l.v;
+    return b;
+  }));
+
+  updateSummary();
+  modal.hidden = false;
+}
+
+export function closeBatch() {
+  const modal = $('#batchmodal');
+  if (modal) modal.hidden = true;
+  modalTake = null;
+}
+
+function selectedMatrix() {
+  const modal = $('#batchmodal');
+  const pick = (g) => [...$$(`.bm-chips[data-g="${g}"] .bm-chip.on`, modal)].map((b) => ({ v: b.dataset.v, label: b.textContent }));
+  const devs = pick('dev'), themes = pick('theme'), langs = pick('lang');
+  const combos = [];
+  for (const d of devs) for (const th of themes) for (const lg of langs) combos.push({ dev: d, theme: th, lang: lg });
+  return combos;
+}
+
+function updateSummary() {
+  if (!modalTake) return;
+  const modal = $('#batchmodal');
+  const combos = selectedMatrix();
+  const n = combos.length;
+  const estSec = Math.round(n * (modalTake.dur / 1000 + 2));
+  const tooMany = n > 12;
+  $('.bm-info', modal).textContent = tooMany
+    ? `${n} combinaciones (máximo 12 por lote)`
+    : `${n} ${n === 1 ? 'video' : 'videos'} · ~${estSec} s · una sola autorización de captura`;
+  const go = $('[data-a="go"]', modal);
+  go.disabled = n < 1 || tooMany;
+  go.textContent = `Iniciar lote (${n})`;
+}
+
+function updatePill(idx, total) {
+  const pill = $('#batchpill');
+  pill.hidden = !running;
+  if (!running) return;
+  $('.t', pill).textContent = `${idx}/${total}`;
+}
+
+export function stopBatch() {
+  if (!running) return;
+  running.cancelled = true;
+  ctx.abortVariant();
+}
+
+function slug(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+async function startBatch() {
+  if (running || !modalTake) return;
+  const take = modalTake;
+  const combos = selectedMatrix();
+  if (!combos.length) return;
+  const pane = ctx.activePane();
+  if (!pane) return;
+  closeBatch();
+
+  // Pedimos la captura de pestaña UNA sola vez aprovechando el gesto del clic en "Iniciar lote"
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 60, max: 60 }, displaySurface: 'browser' },
+      audio: { suppressLocalAudioPlayback: false },
+      preferCurrentTab: true,
+      selfBrowserSurface: 'include',
+      surfaceSwitching: 'exclude',
+      systemAudio: 'exclude',
+      monitorTypeSurfaces: 'exclude',
+    });
+  } catch (err) {
+    toast(err?.name === 'NotAllowedError' ? 'Lote cancelado' : 'No se pudo iniciar la captura: ' + (err?.message || err));
+    return;
+  }
+
+  const orig = { deviceId: pane.deviceId, theme: ctx.currentTheme(), lang: ctx.currentLang() };
+  const state = { cancelled: false, total: combos.length, saved: 0 };
+  running = state;
+  const masterTrack = stream.getVideoTracks()[0];
+  masterTrack.contentHint = 'motion';
+  masterTrack.addEventListener('ended', () => { state.cancelled = true; ctx.abortVariant(); }, { once: true });
+
+  // Restringir la pista maestra una sola vez al contenedor del dispositivo activo
+  try {
+    if (window.RestrictionTarget && masterTrack.restrictTo) {
+      await masterTrack.restrictTo(await RestrictionTarget.fromElement(pane.sizer));
+    }
+  } catch {}
+
+  try {
+    for (let i = 0; i < combos.length; i++) {
+      if (state.cancelled || masterTrack.readyState === 'ended') break;
+      const c = combos[i];
+      updatePill(i + 1, combos.length);
+      await ctx.applyVariant(pane, { deviceId: c.dev.v, theme: c.theme.v, lang: c.lang.v });
+      if (state.cancelled) break;
+      const parts = [slug(take.name), slug(c.dev.label), slug(c.theme.label), c.lang.v ? slug(c.lang.v) : ''].filter(Boolean);
+      const fname = `${parts.join('-')}.mp4`;
+      const ok = await ctx.recordVariant({ stream, pane, take, fileName: fname });
+      if (ok) state.saved++;
+    }
+  } finally {
+    stream.getTracks().forEach((t) => t.stop());
+    running = null;
+    updatePill(0, 0);
+    await ctx.applyVariant(pane, orig).catch(() => {});
+    if (state.cancelled) toast(`Lote detenido · ${state.saved} ${state.saved === 1 ? 'video guardado' : 'videos guardados'}`);
+    else toast(`Lote completado · ${state.saved} ${state.saved === 1 ? 'video guardado' : 'videos guardados'}`);
+  }
+}
