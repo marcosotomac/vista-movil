@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Verify, Package & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify extension integrity
+        run: node scripts/verify.mjs
+
+      - name: Verify tag matches manifest version
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          MAN_VER="$(node -p "require('./manifest.json').version")"
+          if [ "$TAG_VER" != "$MAN_VER" ]; then
+            echo "Mismatch: tag ($TAG_VER) != manifest.json ($MAN_VER)"
+            exit 1
+          fi
+
+      - name: Package MV3 zip
+        run: node scripts/package.mjs
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ZIP_FILE="$(ls dist/vista-movil-v*.zip | head -n 1)"
+          gh release create "$GITHUB_REF_NAME" "$ZIP_FILE" \
+            --title "Vista Móvil $GITHUB_REF_NAME" \
+            --generate-notes
