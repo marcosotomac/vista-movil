@@ -2177,6 +2177,10 @@ function openEditor({ parsed, full, name, marks = [], acts = [], take = null }) 
     ed.compAuto = autoKey();
   }
   $('[data-a="style"]', card).hidden = !ed.take;
+  ed.aw?.terminate();
+  ed.aw = null;
+  ed.audioNorm = null;
+  normalizeEditorAudio(ed.token);
   v.style.transform = '';
   $('.rd-zdot', card).hidden = true;
   $('.rd-preview', card).classList.remove('pick-focus');
@@ -2245,6 +2249,8 @@ function closeEditor() {
     ed.parsed = ed.full = ed.cut = ed.rendered = ed.gif = ed.orig = null;
   }, { once: true });
   clearTimeout(ed.compT);
+  ed.aw?.terminate();
+  ed.aw = null;
   ed.cw?.terminate();
   ed.cw = null;
   for (const r of ed.cwReq?.values() || []) r.reject(new Error('superseded'));
@@ -2260,6 +2266,66 @@ function closeEditor() {
 /* ---------- editor: estilo no destructivo (recompone desde la toma cruda) ---------- */
 
 const mz = () => (ed.zooms || []).filter((z) => !z.auto);
+
+// Solo los bytes de la pista de audio, con sus muestras reubicadas (para enviarla a un worker)
+function audioBytes(parsed) {
+  const at = parsed.tracks.find((t) => t.handler === 'soun');
+  if (!at) return null;
+  const src = new Uint8Array(parsed.buffer);
+  const buf = new Uint8Array(at.samples.reduce((a, x) => a + x.size, 0));
+  let off = 0;
+  const samples = at.samples.map((x) => { buf.set(src.subarray(x.offset, x.offset + x.size), off); const r = { ...x, offset: off }; off += x.size; return r; });
+  return { track: { ...at, samples }, buffer: buf.buffer };
+}
+
+// Mismo video con otra pista de audio (los bytes nuevos se añaden al final del búfer)
+function withAudio(parsed, norm) {
+  const old = new Uint8Array(parsed.buffer);
+  const buf = new Uint8Array(old.length + norm.bytes.byteLength);
+  buf.set(old);
+  buf.set(new Uint8Array(norm.bytes), old.length);
+  const t = { ...norm.track, samples: norm.track.samples.map((x) => ({ ...x, offset: x.offset + old.length })) };
+  return { buffer: buf.buffer, tracks: parsed.tracks.map((x) => (x.handler === 'soun' ? t : x)) };
+}
+
+// Cambia el medio del editor (recomposición o audio normalizado) sin perder el instante ni el estado
+function setMedia(parsed, full, extra = {}) {
+  const v = $('#recdone video');
+  const t = v.currentTime, playing = !v.paused;
+  stopRender();
+  if (ed.url) URL.revokeObjectURL(ed.url);
+  if (ed.cut?.url) URL.revokeObjectURL(ed.cut.url);
+  if (ed.rendered?.url) URL.revokeObjectURL(ed.rendered.url);
+  full ||= new Blob([writeMp4(parsed)], { type: 'video/mp4' });
+  Object.assign(ed, { parsed, full, url: URL.createObjectURL(full), cut: null, rendered: null, gif: null, comp: (ed.comp || 0) + 1, ...extra });
+  const vt = videoTrackOf(parsed);
+  $('#recdone').style.setProperty('--arn', (vt.width / vt.height).toFixed(4));
+  v.src = ed.url;
+  v.currentTime = t;
+  if (playing) v.play().catch(() => {});
+  markDirty();
+}
+
+// Volumen normalizado (−16 LUFS, picos ≤ −1 dBFS) en segundo plano al abrir el editor
+function normalizeEditorAudio(token) {
+  const a = audioBytes(ed.parsed);
+  if (!a) return;
+  const w = new Worker('audio-worker.js', { type: 'module' });
+  ed.aw = w;
+  w.onmessage = (e) => {
+    w.terminate();
+    if (ed.aw === w) ed.aw = null;
+    const r = e.data.done;
+    if (token !== ed.token || !ed.open || !r?.track) return;
+    ed.audioNorm = { track: r.track, bytes: r.bytes, lufs: r.lufs, gain: r.gain };
+    const same = ed.parsed === ed.orig;
+    ed.orig = withAudio(ed.orig, ed.audioNorm);
+    // si el video ya se recompuso, su audio es el original: también se sustituye
+    setMedia(same ? ed.orig : withAudio(ed.parsed, ed.audioNorm), null);
+  };
+  w.onerror = (e) => { e.preventDefault(); w.terminate(); };
+  w.postMessage({ track: a.track, bytes: a.buffer }, [a.buffer]);
+}
 const AUTO_HOLD = 1.9;       // s: igual que el compositor en vivo (HOLD)
 const QUALITIES = [720, 1080, 1440, 2160];
 
@@ -2425,35 +2491,18 @@ async function recompose(rev) {
     const rc = await composeConfig(style);
     if (stale()) { rc.bgImg?.close(); return; }
     const o = ed.orig;
-    const at = o.tracks.find((t) => t.handler === 'soun');
     const vt = videoTrackOf(o);
-    let audio = { video: { hdlr: vt.hdlr, mediaHeader: vt.mediaHeader, dinf: vt.dinf, lang: vt.lang }, track: null, buffer: null };
-    if (at) {
-      // solo los bytes del audio viajan al worker (el original queda intacto para la próxima vez)
-      const src = new Uint8Array(o.buffer);
-      const n = at.samples.reduce((a, x) => a + x.size, 0);
-      const buf = new Uint8Array(n);
-      let off = 0;
-      const samples = at.samples.map((x) => { buf.set(src.subarray(x.offset, x.offset + x.size), off); const r = { ...x, offset: off }; off += x.size; return r; });
-      audio = { ...audio, track: { ...at, samples }, buffer: buf.buffer };
-    }
+    const norm = ed.audioNorm;
+    // solo los bytes del audio viajan al worker (el original queda intacto para la próxima vez)
+    const audio = { video: { hdlr: vt.hdlr, mediaHeader: vt.mediaHeader, dinf: vt.dinf, lang: vt.lang }, track: null, buffer: null, ...audioBytes(o) };
     const tr = [rc.bgImg, audio.buffer].filter(Boolean);
     const r = await cwCall({ type: 'render', style: rc, dur: durationOf(o), origin: originOf(o), audio }, tr, (p) => { if (!stale()) setBusy(p); });
     if (stale()) return;
-    const t = v.currentTime;
-    const full = new Blob([r.mp4], { type: 'video/mp4' });
-    const parsed = { buffer: r.parsed.buffer, tracks: r.parsed.tracks };
-    stopRender();
-    if (ed.url) URL.revokeObjectURL(ed.url);
-    if (ed.cut?.url) URL.revokeObjectURL(ed.cut.url);
-    if (ed.rendered?.url) URL.revokeObjectURL(ed.rendered.url);
-    Object.assign(ed, { parsed, full, url: URL.createObjectURL(full), cut: null, rendered: null, gif: null, comp: (ed.comp || 0) + 1, compAuto: keyA });
-    const vtn = videoTrackOf(parsed);
-    $('#recdone').style.setProperty('--arn', (vtn.width / vtn.height).toFixed(4));
+    let parsed = { buffer: r.parsed.buffer, tracks: r.parsed.tracks };
+    let full = new Blob([r.mp4], { type: 'video/mp4' });
+    if (ed.audioNorm && ed.audioNorm !== norm) { parsed = withAudio(parsed, ed.audioNorm); full = null; }
     v.addEventListener('loadeddata', () => { if (!stale()) showStill(null); }, { once: true });
-    v.src = ed.url;
-    v.currentTime = t;
-    markDirty();
+    setMedia(parsed, full, { compAuto: keyA });
     thumbs(ed.token);
   } catch (err) {
     if (err?.message === 'superseded' || stale()) return;

@@ -214,4 +214,43 @@ test('motion: dedo suavizado reaparece en su sitio, se pega al tocar y la onda s
   assert.ok(motion.rippleEase(0.2) > 0.6, 'arranque rápido como cubic-bezier(.16, 1, .3, 1)');
 });
 
+const loud = await import(path.join(ROOT, 'loudness.js'));
+
+test('loudness: BS.1770 mide 0 / −20 LUFS en senos de referencia y la compuerta ignora el silencio', () => {
+  const sr = 48000, n = sr * 4;
+  const sine = (amp) => new Float32Array(n).map((_, i) => amp * Math.sin((2 * Math.PI * 997 * i) / sr));
+  for (const [amp, want] of [[1, 0], [0.1, -20]]) {
+    const m = new loud.LoudnessMeter(sr, 2);
+    const p = sine(amp);
+    m.push([p, p], n);
+    assert.ok(Math.abs(m.integrated() - want) < 0.05, `${amp} → ${m.integrated()}`);
+  }
+  const m = new loud.LoudnessMeter(sr, 1);
+  const p = new Float32Array(n * 2);
+  p.set(sine(0.1));                       // 4 s de tono y 4 s de silencio: el silencio no cuenta
+  m.push([p], p.length);
+  assert.ok(Math.abs(m.integrated() - -23.01) < 0.25, `mono con silencio → ${m.integrated()}`);
+  assert.equal(new loud.LoudnessMeter(sr, 1).integrated(), -Infinity);
+});
+
+test('loudness: ganancia acotada y limitador sin retraso ni picos sobre −1 dBFS', () => {
+  assert.equal(loud.normalizeGain(-40, 0.01), loud.MAX_BOOST);
+  assert.equal(loud.normalizeGain(-16.2, 0.5), 0, 'ya está en su punto: no se recodifica');
+  assert.equal(loud.normalizeGain(-Infinity, 0), 0);
+  assert.ok(loud.normalizeGain(-8, 1) < -7.9, 'lo muy alto también se baja');
+  const sr = 48000;
+  const lim = new loud.Limiter(sr, 1, 12);
+  const x = new Float32Array(sr).map((_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / sr));
+  const a = lim.process([x], sr), b = lim.flush();
+  assert.equal(a.n + b.n, sr, 'misma cantidad de muestras');
+  let peak = 0;
+  for (let i = 0; i < a.n; i++) peak = Math.max(peak, Math.abs(a.planes[0][i]));
+  assert.ok(peak <= 10 ** (loud.CEILING_DB / 20) + 1e-6);
+  const l2 = new loud.Limiter(sr, 1, 0);
+  const imp = new Float32Array(3000);
+  imp[1000] = 0.5;
+  const o = l2.process([imp], 3000);
+  assert.equal(o.planes[0][1000], 0.5, 'alineado con la entrada y sin tocar lo que no pasa del techo');
+});
+
 console.log(`\nTodo verificado: ${passed} comprobaciones en verde.`);
