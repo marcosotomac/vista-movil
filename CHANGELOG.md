@@ -8,8 +8,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [
 ### Añadido
 - **Cursor suavizado:** el compositor dibuja el dedo con trayectoria de resorte, estado presionado, onda al tocar y estela de movimiento, también en perspectiva 3D.
 - **Desenfoque de movimiento:** pasada WebGL2 leve en paneos y acercamientos de la cámara virtual y en los keyframes de zoom del editor.
+- **Fotos a resolución nativa:** capturas del dispositivo, de página completa y láminas a la densidad real de cada equipo (iPhone 18 Pro a 1206 × 2622), sin depender del tamaño de la ventana. La página completa ya no espera medio segundo entre tramos.
+- **Enfoque al grabar:** con varios paneles, el dispositivo grabado ocupa el escenario con una transición suave y los demás se apartan sin recargarse. El video tiene más resolución de origen.
+- Las webs dentro de teléfonos y tablets ya no aplican estilos `@media (hover: hover)` ni `(pointer: fine)`, igual que en un dispositivo táctil real.
 
 ### Corregido
+- Al grabar con varios paneles, Chromium ampliaba la captura y los iframes se maquetaban 1,25–1,5 veces más anchos (402 → 618 px). Ahora la captura se pide al tamaño exacto del dispositivo: el video sale píxel a píxel y la web se ve con su ancho real.
+- Bitrate de grabación y exportación con techo de 40 Mbps por resolución. La exportación con zoom ya no usa solo el promedio del original (≈2 Mbps en tomas quietas), que dejaba bloques al mover la cámara.
 - Las rampas de zoom del editor salían con huecos de 26–33 ms cuando la grabación tenía frames muy juntos; ahora salen a 60 fps exactos.
 - Los videos guardados y exportados llevan cada fotograma en la rejilla exacta de 1/60 s. Antes MediaRecorder dejaba ±2 ms de vaivén, ffmpeg leía 90000 fps y avisaba de marcas de tiempo repetidas.
 

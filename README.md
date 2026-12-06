@@ -120,6 +120,7 @@ Graba el dispositivo, solo la pantalla o todos los paneles. El video sale compue
 - **Teclas en pantalla:** muestra los atajos que pulsas durante la demo.
 - **Cursor suavizado:** el dedo se dibuja en el video con trayectoria suave, onda al tocar y estela de movimiento; el temblor de la mano desaparece.
 - **Desenfoque de movimiento:** los paneos y acercamientos de la cámara llevan un desenfoque leve, como una cámara real. También se aplica a los zooms que agregas en el editor.
+- **Enfoque:** con varios dispositivos abiertos, el que grabas ocupa todo el escenario para que el video tenga más resolución; los demás vuelven al terminar.
 
 #### Mientras grabas
 - Pausa y reanuda sin saltos en el audio.
@@ -157,7 +158,7 @@ Sin cambios, el MP4 se re-empaqueta al instante sin recodificar. Con cortes, ace
 
 | | Herramienta | Para qué |
 |---|---|---|
-| 📸 | **Estudio de capturas** | Capturas HD con fondo, sombra y formato; página completa con scroll cosido; cortina antes/después |
+| 📸 | **Estudio de capturas** | Capturas a resolución nativa del dispositivo (iPhone a 1206 × 2622) con fondo, sombra y formato; página completa con scroll cosido; cortina antes/después |
 | 🙈 | **Privacidad** | Difumina elementos a mano o detecta correos, teléfonos, tarjetas y contraseñas |
 | 🔁 | **Tomas repetibles** | Graba un flujo táctil y reprodúcelo en otro dispositivo o idioma; exporta a Playwright `.spec.ts` o JSON |
 | 📦 | **Lotes** | Genera capturas o videos de varias combinaciones con una sola autorización de captura |
@@ -243,7 +244,7 @@ Las invariantes que no se deben romper (protocolo `{__vm:1, t}`, reloj de grabac
 
 <br />
 
-1. `getDisplayMedia` captura la pestaña y Element Capture (`restrictTo`) la recorta al escenario.
+1. `getDisplayMedia` captura la pestaña al tamaño exacto del recorte, en píxeles físicos, y Element Capture (`restrictTo`) la recorta al escenario. Sin reescalado, los iframes conservan su ancho real.
 2. `MediaStreamTrackProcessor` entrega los fotogramas a `rec-worker.js`, que los compone en un `OffscreenCanvas` WebGL2: fondo, sombra, perspectiva 3D con antialiasing SDF y zoom con resortes críticamente amortiguados. Mientras la cámara se mueve, una pasada WebGL2 promedia cada píxel a lo largo de su desplazamiento real (obturador de 180°), y el dedo se dibuja encima con su propio resorte y estela.
 3. Un `MediaStreamTrackGenerator` emite el resultado a 60 fps exactos, con la cadencia anclada en fase al reloj de grabación.
 4. `MediaRecorder` escribe fMP4; `mp4.js` lo re-empaqueta con `elst` y respeta las discontinuidades `tfdt` de las pausas.
