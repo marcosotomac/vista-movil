@@ -2,6 +2,7 @@
 // marcados y vuelve a codificar (H.264 por hardware + AAC). Solo se usa cuando hay cortes o
 // tramos acelerados; un recorte simple se remuxa sin recodificar (mp4.js).
 import { writeMp4, decoderConfig, audioConfig, avcStsd, aacStsd } from './mp4.js';
+import { zoomAt, zoomCrop } from './timeline.js';
 
 const FPS = 60;
 const VTS = 90000;          // escala de tiempo del video de salida
@@ -36,7 +37,7 @@ function waitQueue(a, b, registerWake) {
   });
 }
 
-async function render({ buffer, tracks, origin, segments }) {
+async function render({ buffer, tracks, origin, segments, zooms = [] }) {
   const tl = timeline(segments);
   if (tl.total <= 0) throw new Error('No queda nada que exportar');
   const vt = tracks.find((t) => t.handler === 'vide');
@@ -46,7 +47,7 @@ async function render({ buffer, tracks, origin, segments }) {
     const p = part === 'v' ? f * (at ? 0.85 : 1) : 0.85 + f * 0.15;
     if (p - done > 0.01) { done = p; postMessage({ progress: Math.min(1, p) }); }
   };
-  const video = await renderVideo(buffer, vt, origin, tl, (f) => progress('v', f));
+  const video = await renderVideo(buffer, vt, origin, tl, zooms, (f) => progress('v', f));
   let audio = null, audioDropped = false;
   if (at) {
     try {
@@ -78,7 +79,11 @@ async function render({ buffer, tracks, origin, segments }) {
 
 /* ---------- video ---------- */
 
-async function renderVideo(buffer, vt, origin, tl, progress) {
+async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
+  const hasZoom = zooms?.length > 0;
+  const zCv = hasZoom ? new OffscreenCanvas(vt.width, vt.height) : null;
+  const zCtx = zCv ? zCv.getContext('2d') : null;
+  if (zCtx) zCtx.imageSmoothingQuality = 'high';
   const dcfg = decoderConfig(vt);
   if (!dcfg) throw new Error('Códec de video no compatible');
   const t0 = origin * vt.timescale;
@@ -112,32 +117,68 @@ async function renderVideo(buffer, vt, origin, tl, progress) {
   encoder.configure(ecfg);
 
   let held = null;          // último fotograma decodificado (lo que se ve en pantalla en ese instante)
+  let heldT = -Infinity;
   let lastOut = -Infinity, lastKey = -Infinity;
   let seg = 0;              // primer tramo que todavía no empezó en la salida
-  const emit = (frame, tOut, force = false) => {
+  const emit = (frame, tOut, srcT, force = false) => {
     if (!force && tOut < lastOut + 1 / FPS - 0.002) return; // a 4× sobran fotogramas: como máximo 60 por segundo de salida
     if (force && tOut <= lastOut) tOut = lastOut + 0.001;
     const key = tOut - lastKey >= KEY_EVERY;
-    const f = new VideoFrame(frame, { timestamp: Math.round(tOut * 1e6) });
+    let f;
+    if (hasZoom) {
+      const z = zoomAt(zooms, srcT);
+      if (z.scale > 1.001) {
+        const { sx, sy, sw, sh } = zoomCrop(z, vt.width, vt.height);
+        zCtx.drawImage(frame, sx, sy, sw, sh, 0, 0, vt.width, vt.height);
+        f = new VideoFrame(zCv, { timestamp: Math.round(tOut * 1e6) });
+      } else {
+        f = new VideoFrame(frame, { timestamp: Math.round(tOut * 1e6) });
+      }
+    } else {
+      f = new VideoFrame(frame, { timestamp: Math.round(tOut * 1e6) });
+    }
     encoder.encode(f, { keyFrame: key });
     f.close();
     lastOut = tOut;
     if (key) lastKey = tOut;
   };
+  // En video de tasa variable (pantalla estática), interpola el zoom a 60 fps estrictamente dentro de cada tramo en orden
+  const fillSegZoom = (frame, s, tA, tB) => {
+    if (!hasZoom || !frame || tB - tA < 1 / FPS) return;
+    if (!zooms.some((z) => z.b > tA && z.a < tB)) return;
+    const step = (1 / FPS) * s.speed;
+    for (let st = tA + step; st < tB - 0.002; st += step) {
+      emit(frame, s.o0 + (st - s.s0) / s.speed, st);
+    }
+  };
+  const advanceHeldUntil = (limitT) => {
+    if (!held) return;
+    // primero completa cualquier tramo ya iniciado que solape [heldT, limitT]
+    if (seg > 0) {
+      const prev = tl.segs[seg - 1];
+      const a = Math.max(heldT, prev.s0), b = Math.min(limitT, prev.s1);
+      if (b > a) fillSegZoom(held, prev, a, b);
+    }
+    // luego avanza los tramos nuevos que comienzan antes de limitT, respetando cortes y orden temporal
+    while (seg < tl.segs.length && tl.segs[seg].s0 < limitT) {
+      const s = tl.segs[seg];
+      const jumped = seg > 0 && s.s0 > tl.segs[seg - 1].s1 + 0.001;
+      emit(held, s.o0, s.s0, jumped);
+      const b = Math.min(limitT, s.s1);
+      if (b > s.s0) fillSegZoom(held, s, s.s0, b);
+      seg++;
+    }
+  };
   const decoder = new VideoDecoder({
     output: (frame) => {
       const t = frame.timestamp / 1e6;
-      // tramos que empiezan antes de este fotograma: arrancan con la imagen que había en pantalla
-      while (seg < tl.segs.length && tl.segs[seg].s0 <= t) {
-        const s = tl.segs[seg];
-        const jumped = seg > 0 && s.s0 > tl.segs[seg - 1].s1 + 0.001;
-        if (held && t > s.s0) emit(held, s.o0, jumped);
-        seg++;
-      }
+      advanceHeldUntil(t);
+      while (seg < tl.segs.length && tl.segs[seg].s0 <= t) seg++;
       const tOut = tl.at(t);
-      if (tOut != null) emit(frame, tOut);
+      if (tOut != null) emit(frame, tOut, t);
       held?.close();
       held = frame;
+      heldT = t;
       progress(Math.min(1, (t - first) / Math.max(0.001, last - first)));
     },
     error: fail,
@@ -164,8 +205,9 @@ async function renderVideo(buffer, vt, origin, tl, progress) {
     }));
   }
   await decoder.flush();
+  advanceHeldUntil(last);
   // tramos finales sin cambios en pantalla: se sostiene el último fotograma
-  for (; seg < tl.segs.length; seg++) if (held) emit(held, tl.segs[seg].o0, true);
+  for (; seg < tl.segs.length; seg++) if (held) emit(held, tl.segs[seg].o0, tl.segs[seg].s0, true);
   held?.close();
   await encoder.flush();
   decoder.close();

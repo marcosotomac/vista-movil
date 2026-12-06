@@ -58,8 +58,35 @@ export function segmentsOf({ A, B, cuts = [], idle = [], speedOn = false }) {
 
 export const outDuration = (segs) => segs.reduce((d, s) => d + (s.s1 - s.s0) / s.speed, 0);
 
-// ¿Hace falta recodificar? Solo si hay más de un tramo o alguno acelerado
-export const needsRender = (segs) => segs.length > 1 || segs.some((s) => s.speed !== 1);
+// ¿Hace falta recodificar? Si hay cortes en medio, tramos acelerados o keyframes de zoom
+export const needsRender = (segs, zooms = []) => segs.length > 1 || segs.some((s) => s.speed !== 1) || zooms.length > 0;
+
+// Zoom suave (Screen Studio) en el instante t del video original
+export function zoomAt(zooms, t) {
+  if (!zooms?.length) return { scale: 1, x: 0.5, y: 0.5 };
+  let best = { scale: 1, x: 0.5, y: 0.5 };
+  for (const z of zooms) {
+    if (t < z.a || t > z.b || z.b - z.a < 0.05) continue;
+    const ramp = Math.min(0.32, (z.b - z.a) * 0.3);
+    let k = 1;
+    if (ramp > 0.005) {
+      if (t - z.a < ramp) { const u = (t - z.a) / ramp; k = u * u * (3 - 2 * u); }
+      else if (z.b - t < ramp) { const u = (z.b - t) / ramp; k = u * u * (3 - 2 * u); }
+    }
+    const s = 1 + ((z.scale || 1.65) - 1) * k;
+    if (s > best.scale) best = { scale: s, x: z.x ?? 0.5, y: z.y ?? 0.5 };
+  }
+  return best;
+}
+
+// Rectángulo de recorte en píxeles de la fuente para un zoom dado (sin mostrar bordes negros)
+export function zoomCrop(z, W, H) {
+  const s = Math.max(1, z.scale || 1);
+  const sw = W / s, sh = H / s;
+  const sx = Math.max(0, Math.min(W - sw, (z.x ?? 0.5) * W - sw / 2));
+  const sy = Math.max(0, Math.min(H - sh, (z.y ?? 0.5) * H - sh / 2));
+  return { sx, sy, sw, sh };
+}
 
 // Corte nuevo alrededor de t: entre los marcadores que lo rodean, o 1 s centrado
 export function cutAround(t, marks, dur) {
