@@ -372,7 +372,7 @@
     const stopMomentum = () => { if (momentum) cancelAnimationFrame(momentum); momentum = 0; html().remove('__vm-s'); };
 
     addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || !e.isTrusted) return;
+      if (privPick || e.button !== 0 || !e.isTrusted) return;
       stopMomentum();
       tgt = e.target; id++;
       const allowed = fire('touchstart', e);
@@ -483,16 +483,21 @@
   }, true);
 
   const secret = (el) => el?.tagName === 'INPUT' && el.type === 'password';
-  let takeRec = false, takePlaying = false;
+  let takeRec = false, takePlaying = false, syncIn = !!c.syncInput, syncBusy = false;
+  const emitAct = (ev) => {
+    if (takePlaying || syncBusy) return;
+    if (takeRec) send({ t: 'take-ev', ev });
+    if (syncIn && ev.k !== 'scroll') send({ t: 'sync-ev', ev });
+  };
   const pressKey = (k) => {
     const el = deepActive();
     if (!editable(el)) return;
     if (ptrOn) send({ t: 'kd', kind: k === '\b' || k === '\n' ? 'special' : 'char', k: k === '\b' ? '⌫' : k === '\n' ? '⏎' : secret(el) ? '•' : k });
-    if (takeRec && !takePlaying) {
+    if ((takeRec || syncIn) && !takePlaying && !syncBusy) {
       const sel = selectorOf(el);
-      if (k === '\b') send({ t: 'take-ev', ev: { k: 'key', sel, key: 'Backspace' } });
-      else if (k === '\n') send({ t: 'take-ev', ev: { k: 'key', sel, key: 'Enter' } });
-      else send({ t: 'take-ev', ev: { k: 'char', sel, ch: k } });
+      if (k === '\b') emitAct({ k: 'key', sel, key: 'Backspace' });
+      else if (k === '\n') emitAct({ k: 'key', sel, key: 'Enter' });
+      else emitAct({ k: 'char', sel, ch: k });
     }
     if (k === '\b') { document.execCommand('delete'); return; }
     if (k === '\n') {
@@ -665,14 +670,14 @@
     if (now - actT > 200) { actT = now; send({ t: 'act' }); }
   }, { capture: true, passive: true });
   addEventListener('keydown', (e) => {
-    if (takeRec && !takePlaying && e.isTrusted && !e.isComposing && !MODS.has(e.key)) {
+    if ((takeRec || syncIn) && !takePlaying && !syncBusy && e.isTrusted && !e.isComposing && !MODS.has(e.key)) {
       const el = deepActive();
       if (editable(el)) {
         const sel = selectorOf(el);
-        if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') send({ t: 'take-ev', ev: { k: 'selall', sel } });
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') emitAct({ k: 'selall', sel });
         else if (!e.metaKey && !e.ctrlKey && !e.altKey) {
-          if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape') send({ t: 'take-ev', ev: { k: 'key', sel, key: e.key } });
-          else if ([...e.key].length === 1) send({ t: 'take-ev', ev: { k: 'char', sel, ch: e.key } });
+          if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape') emitAct({ k: 'key', sel, key: e.key });
+          else if ([...e.key].length === 1) emitAct({ k: 'char', sel, ch: e.key });
         }
       }
     }
@@ -766,7 +771,7 @@
 
   let lastLabelT = 0;
   document.addEventListener('click', (e) => {
-    if (!takeRec || takePlaying || !e.isTrusted) return;
+    if (privPick || (!takeRec && !syncIn) || takePlaying || syncBusy || !e.isTrusted) return;
     const now = performance.now();
     // un clic en <label> dispara un segundo clic sintético en su <input>
     if (e.target?.tagName === 'INPUT' && now - lastLabelT < 50) return;
@@ -778,20 +783,20 @@
     const oy = r.height > 0 ? +Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)).toFixed(3) : 0.5;
     const rx = +(e.clientX / Math.max(1, innerWidth)).toFixed(4);
     const ry = +(e.clientY / Math.max(1, innerHeight)).toFixed(4);
-    send({ t: 'take-ev', ev: { k: 'tap', sel: selectorOf(el), ox, oy, rx, ry } });
+    emitAct({ k: 'tap', sel: selectorOf(el), ox, oy, rx, ry });
   }, { capture: true, passive: true });
 
   document.addEventListener('change', (e) => {
-    if (!takeRec || takePlaying) return;
+    if ((!takeRec && !syncIn) || takePlaying || syncBusy) return;
     if (e.target?.tagName === 'SELECT') {
-      send({ t: 'take-ev', ev: { k: 'select', sel: selectorOf(e.target), val: e.target.value, idx: e.target.selectedIndex } });
+      emitAct({ k: 'select', sel: selectorOf(e.target), val: e.target.value, idx: e.target.selectedIndex });
     }
   }, { capture: true, passive: true });
 
   document.addEventListener('input', (e) => {
-    if (!takeRec || takePlaying) return;
+    if ((!takeRec && !syncIn) || takePlaying || syncBusy) return;
     if ((e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText') && editable(e.target)) {
-      send({ t: 'take-ev', ev: { k: 'setval', sel: selectorOf(e.target), val: e.target.value ?? e.target.textContent } });
+      emitAct({ k: 'setval', sel: selectorOf(e.target), val: e.target.value ?? e.target.textContent });
     }
   }, { capture: true, passive: true });
 
@@ -860,32 +865,35 @@
     if (!el?.focus || !document.hasFocus()) return;
     try { el.focus({ preventScroll: true }); } catch {}
   };
-  const runTakeStep = (st) => {
-    takePlaying = true;
+  const runTakeStep = (st, { silent = false } = {}) => {
+    if (!silent) takePlaying = true;
+    else { syncBusy = true; setTimeout(() => { syncBusy = false; }, 120); }
     if (st.k === 'tap') {
       const el = findTarget(st);
       const { x, y } = pointOf(el, st);
-      send({ t: 'ptr', x, y, d: true });
+      if (!silent) send({ t: 'ptr', x, y, d: true });
       const tgt = el || document.elementFromPoint(x, y);
       const common = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0 };
       if (tgt) {
         try { tgt.dispatchEvent(new PointerEvent('pointerdown', { ...common, pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 1 })); } catch {}
         try { tgt.dispatchEvent(new MouseEvent('mousedown', { ...common, buttons: 1 })); } catch {}
       }
-      setTimeout(() => {
-        send({ t: 'ptr', x, y, d: false });
+      const finishTap = () => {
+        if (!silent) send({ t: 'ptr', x, y, d: false });
         if (!tgt) return;
         try { tgt.dispatchEvent(new PointerEvent('pointerup', { ...common, pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 0 })); } catch {}
         try { tgt.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 })); } catch {}
         safeFocus(tgt);
         if (typeof tgt.click === 'function') tgt.click();
         else tgt.dispatchEvent(new MouseEvent('click', common));
-      }, 95);
+      };
+      if (silent) finishTap();
+      else setTimeout(finishTap, 95);
     } else if (st.k === 'char') {
       const el = findTarget(st) || deepActive();
       if (!editable(el)) return;
       if (deepActive() !== el) safeFocus(el);
-      send({ t: 'kd', kind: 'char', k: secret(el) ? '•' : st.ch });
+      if (!silent) send({ t: 'kd', kind: 'char', k: secret(el) ? '•' : st.ch });
       const init = { key: st.ch, bubbles: true, cancelable: true, composed: true };
       el.dispatchEvent(new KeyboardEvent('keydown', init));
       if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
@@ -903,7 +911,7 @@
       const el = findTarget(st) || deepActive();
       if (!el) return;
       if (deepActive() !== el) safeFocus(el);
-      send({ t: 'kd', kind: 'special', k: SPECIAL[st.key] || st.key });
+      if (!silent) send({ t: 'kd', kind: 'special', k: SPECIAL[st.key] || st.key });
       const init = { key: st.key, code: st.key, bubbles: true, cancelable: true, composed: true };
       const go = el.dispatchEvent(new KeyboardEvent('keydown', init));
       if (st.key === 'Backspace' && editable(el)) {
@@ -934,7 +942,7 @@
     } else if (st.k === 'selall') {
       const el = findTarget(st) || deepActive();
       if (el?.select) el.select();
-      send({ t: 'kd', kind: 'combo', k: '⌘A' });
+      if (!silent) send({ t: 'kd', kind: 'combo', k: '⌘A' });
     } else if (st.k === 'setval') {
       const el = findTarget(st);
       if (!editable(el)) return;
@@ -942,7 +950,7 @@
       setNativeVal(el, st.val ?? '');
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
-      send({ t: 'act' });
+      if (!silent) send({ t: 'act' });
     } else if (st.k === 'select') {
       const el = findTarget(st);
       if (!el || el.tagName !== 'SELECT') return;
@@ -950,7 +958,7 @@
       if (el.value !== st.val && st.idx != null) el.selectedIndex = st.idx;
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
-      send({ t: 'act' });
+      if (!silent) send({ t: 'act' });
     } else if (st.k === 'scroll') {
       const node = st.sel ? document.querySelector(st.sel) : root();
       if (!node) return;
@@ -961,6 +969,304 @@
       node.scrollTo({ left: tx, top: ty, behavior: 'instant' });
       send({ t: 'act' });
     }
+  };
+
+  /* ---------- modo privacidad (censura en 1 clic) ---------- */
+  let privPick = false, privHover = null, privRaf = 0;
+  const privStack = [];
+  const privCss = () => {
+    if (document.getElementById('__vm-priv-css')) return;
+    const st = document.createElement('style');
+    st.id = '__vm-priv-css';
+    st.textContent = '[data-vm-blur]{filter:blur(7px)!important;transition:filter .18s ease!important;user-select:none!important}[data-vm-priv-hover]{outline:2px solid #0a84ff!important;outline-offset:2px!important;border-radius:4px!important;cursor:crosshair!important}';
+    (document.head || document.documentElement).appendChild(st);
+  };
+  const privCount = () => send({ t: 'priv-n', n: document.querySelectorAll('[data-vm-blur]').length });
+  const clearHover = () => { if (privHover) { privHover.removeAttribute('data-vm-priv-hover'); privHover = null; } };
+  const privMove = (e) => {
+    if (!privPick || privRaf) return;
+    const x = e.clientX, y = e.clientY;
+    privRaf = requestAnimationFrame(() => {
+      privRaf = 0;
+      if (!privPick) return;
+      const el = document.elementFromPoint(x, y);
+      if (!el || el === document.documentElement || el === document.body || el.id === '__vm-xray-host') { clearHover(); return; }
+      if (el !== privHover) { clearHover(); privHover = el; el.setAttribute('data-vm-priv-hover', '1'); }
+    });
+  };
+  const privBlock = (e) => { if (privPick) { e.preventDefault(); e.stopImmediatePropagation(); } };
+  const privClick = (e) => {
+    if (!privPick) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const el = privHover || document.elementFromPoint(e.clientX, e.clientY);
+    if (!el || el === document.documentElement || el === document.body || el.id === '__vm-xray-host') return;
+    privCss();
+    if (el.hasAttribute('data-vm-blur')) {
+      el.removeAttribute('data-vm-blur');
+    } else {
+      el.setAttribute('data-vm-blur', '1');
+      privStack.push([el]);
+    }
+    privCount();
+  };
+  const setPrivPick = (on) => {
+    if (privPick === on) return;
+    privPick = on;
+    if (on) {
+      privCss();
+      document.addEventListener('mousemove', privMove, { capture: true, passive: true });
+      document.addEventListener('pointerdown', privBlock, { capture: true });
+      document.addEventListener('mousedown', privBlock, { capture: true });
+      document.addEventListener('click', privClick, { capture: true });
+      document.addEventListener('mouseleave', clearHover, { passive: true });
+    } else {
+      clearHover();
+      document.removeEventListener('mousemove', privMove, { capture: true });
+      document.removeEventListener('pointerdown', privBlock, { capture: true });
+      document.removeEventListener('mousedown', privBlock, { capture: true });
+      document.removeEventListener('click', privClick, { capture: true });
+      document.removeEventListener('mouseleave', clearHover);
+    }
+  };
+  const SENSITIVE_RE = /([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|((?:S\/|\$|€|£)\s?\d[\d.,]*)|(\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b)|(\+?\d[\d\s()-]{7,}\d)/i;
+  const privAuto = () => {
+    privCss();
+    const added = [];
+    const seen = new Set();
+    const mark = (el) => {
+      if (!el || seen.has(el) || el.hasAttribute('data-vm-blur')) return;
+      seen.add(el);
+      el.setAttribute('data-vm-blur', '1');
+      added.push(el);
+    };
+    for (const inp of document.querySelectorAll('input[type="email"],input[type="password"],input[type="tel"],input[name*="mail" i],input[name*="pass" i],input[name*="card" i],input[name*="phone" i],input[name*="tel" i]')) {
+      mark(inp);
+    }
+    const w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    let n, scanned = 0;
+    while ((n = w.nextNode()) && scanned < 800) {
+      scanned++;
+      const txt = n.nodeValue?.trim();
+      if (!txt || txt.length > 140 || !SENSITIVE_RE.test(txt)) continue;
+      const el = n.parentElement;
+      if (!el || el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.closest('[data-vm-blur]')) continue;
+      mark(el);
+    }
+    if (added.length) privStack.push(added);
+    privCount();
+  };
+  const privUndo = () => {
+    while (privStack.length) {
+      const batch = privStack.pop();
+      let changed = false;
+      for (const el of batch) {
+        if (el?.isConnected && el.hasAttribute('data-vm-blur')) { el.removeAttribute('data-vm-blur'); changed = true; }
+      }
+      if (changed) break;
+    }
+    privCount();
+  };
+  const privClear = () => {
+    for (const el of document.querySelectorAll('[data-vm-blur]')) el.removeAttribute('data-vm-blur');
+    privStack.length = 0;
+    if (!privPick) document.getElementById('__vm-priv-css')?.remove();
+    privCount();
+  };
+
+  /* ---------- rayos X de UX móvil (táctil, overflow, contraste WCAG, pulgar) ---------- */
+  let xrayCfg = { touch: false, overflow: false, contrast: false, thumb: false };
+  let xrayHost = null, xrayRoot = null, xrayItems = [], xrayRaf = 0, xrayOn = false;
+
+  const parseRgba = (s) => {
+    if (!s || s === 'transparent') return [0, 0, 0, 0];
+    const m = s.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
+    if (!m) return null;
+    return [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]];
+  };
+  const blend = (fg, bg) => {
+    const a = fg[3];
+    if (a >= 0.999) return [fg[0], fg[1], fg[2], 1];
+    return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+  };
+  const lum = ([r, g, b]) => {
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const contrastRatio = (c1, c2) => {
+    const l1 = lum(c1), l2 = lum(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const resolveBg = (el) => {
+    const chain = [];
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const c = parseRgba(getComputedStyle(cur).backgroundColor);
+      if (c && c[3] > 0) { chain.push(c); if (c[3] >= 0.999) break; }
+    }
+    let out = [255, 255, 255, 1];
+    for (let i = chain.length - 1; i >= 0; i--) out = blend(chain[i], out);
+    return out;
+  };
+  const isClippedX = (el) => {
+    for (let cur = el.parentElement; cur && cur !== document.documentElement; cur = cur.parentElement) {
+      const ox = getComputedStyle(cur).overflowX;
+      if (ox === 'hidden' || ox === 'clip' || ox === 'auto' || ox === 'scroll') return true;
+    }
+    return false;
+  };
+  const ensureXrayHost = () => {
+    if (xrayHost?.isConnected) return;
+    xrayHost = document.createElement('div');
+    xrayHost.id = '__vm-xray-host';
+    xrayHost.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;overflow:hidden;';
+    xrayRoot = xrayHost.attachShadow({ mode: 'open' });
+    xrayRoot.innerHTML = `<style>
+      :host{all:initial}
+      .lay{position:fixed;inset:0;pointer-events:none;font:600 10px/1 system-ui,-apple-system,sans-serif}
+      .b{position:fixed;box-sizing:border-box;border-radius:4px;pointer-events:none}
+      .b i{position:absolute;top:-15px;left:0;padding:2px 5px;border-radius:4px;font-style:normal;color:#fff;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.28)}
+      .b.touch{border:1.5px dashed #ff3b30;background:rgba(255,59,48,.1)}
+      .b.touch i{background:#ff3b30}
+      .b.overflow{border:2px solid #ff9f0a;background:rgba(255,159,10,.14)}
+      .b.overflow i{background:#d97706;left:auto;right:2px}
+      .b.contrast{border:1.5px solid #af52de;background:rgba(175,82,222,.1)}
+      .b.contrast i{background:#9333ea}
+      svg.th{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+    </style><div class="thw"></div><div class="lay"></div>`;
+    document.documentElement.appendChild(xrayHost);
+  };
+  const renderThumb = () => {
+    if (!xrayRoot) return;
+    const w = xrayRoot.querySelector('.thw');
+    if (!xrayCfg.thumb) { w.innerHTML = ''; return; }
+    w.innerHTML = `<svg class="th" viewBox="0 0 100 100" preserveAspectRatio="none">
+      <defs>
+        <radialGradient id="tg" cx="76%" cy="88%" r="92%">
+          <stop offset="0%" stop-color="#34c759" stop-opacity=".22"/>
+          <stop offset="44%" stop-color="#34c759" stop-opacity=".14"/>
+          <stop offset="56%" stop-color="#ffcc00" stop-opacity=".16"/>
+          <stop offset="76%" stop-color="#ffcc00" stop-opacity=".12"/>
+          <stop offset="86%" stop-color="#ff3b30" stop-opacity=".18"/>
+          <stop offset="100%" stop-color="#ff3b30" stop-opacity=".24"/>
+        </radialGradient>
+      </defs>
+      <rect width="100" height="100" fill="url(#tg)"/>
+      <line x1="0" y1="6" x2="100" y2="6" stroke="#0a84ff" stroke-opacity=".55" stroke-width=".35" stroke-dasharray="2 1.5"/>
+      <line x1="0" y1="95.5" x2="100" y2="95.5" stroke="#0a84ff" stroke-opacity=".55" stroke-width=".35" stroke-dasharray="2 1.5"/>
+    </svg>`;
+  };
+  const drawXray = () => {
+    xrayRaf = 0;
+    if (!xrayOn || !xrayRoot) return;
+    const lay = xrayRoot.querySelector('.lay');
+    const frag = document.createDocumentFragment();
+    const vw = innerWidth, vh = innerHeight;
+    for (const it of xrayItems) {
+      if (!it.el.isConnected) continue;
+      const r = it.el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.top > vh) continue;
+      const d = document.createElement('div');
+      d.className = 'b ' + it.kind;
+      const left = Math.max(0, Math.min(vw - 4, r.left));
+      const width = Math.max(4, Math.min(vw - left, r.right - left));
+      d.style.cssText = `left:${left}px;top:${r.top}px;width:${width}px;height:${r.height}px;`;
+      const tag = document.createElement('i');
+      tag.textContent = it.label;
+      if (r.top < 18) tag.style.top = '2px';
+      d.appendChild(tag);
+      frag.appendChild(d);
+    }
+    lay.replaceChildren(frag);
+  };
+  const queueXrayDraw = () => { if (xrayOn && !xrayRaf) xrayRaf = requestAnimationFrame(drawXray); };
+  const scanXray = () => {
+    xrayItems = [];
+    const stats = { touch: 0, overflow: 0, contrast: 0 };
+    const vw = innerWidth;
+    if (xrayCfg.touch) {
+      const list = document.querySelectorAll('a,button,input:not([type="hidden"]),select,textarea,[role="button"],[role="link"],[role="tab"],summary');
+      let scanned = 0;
+      for (const el of list) {
+        if (++scanned > 400) break;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        const cs = getComputedStyle(el);
+        if (cs.visibility === 'hidden' || cs.opacity === '0') continue;
+        if (r.width < 43.5 || r.height < 43.5) {
+          stats.touch++;
+          xrayItems.push({ el, kind: 'touch', label: `${Math.round(r.width)}×${Math.round(r.height)}` });
+        }
+      }
+    }
+    if (xrayCfg.overflow) {
+      const all = (document.body || document.documentElement).querySelectorAll('*');
+      let scanned = 0;
+      for (const el of all) {
+        if (++scanned > 600) break;
+        if (el.id === '__vm-xray-host' || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        const over = Math.max(r.right - vw, -r.left);
+        if (over > 1.5 && !isClippedX(el)) {
+          stats.overflow++;
+          xrayItems.push({ el, kind: 'overflow', label: `+${Math.round(over)}px` });
+        }
+      }
+    }
+    if (xrayCfg.contrast) {
+      const w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+      const checked = new Set();
+      let n, scanned = 0;
+      while ((n = w.nextNode()) && scanned < 600) {
+        if (!n.nodeValue?.trim()) continue;
+        const el = n.parentElement;
+        if (!el || checked.has(el) || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+        checked.add(el);
+        scanned++;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        const cs = getComputedStyle(el);
+        if (cs.visibility === 'hidden' || +cs.opacity < 0.05) continue;
+        const fg0 = parseRgba(cs.color);
+        if (!fg0 || fg0[3] < 0.05) continue;
+        const bgc = resolveBg(el);
+        const fg = blend(fg0, bgc);
+        const ratio = contrastRatio(fg, bgc);
+        const fs = parseFloat(cs.fontSize) || 14;
+        const wt = parseInt(cs.fontWeight, 10) || 400;
+        const need = fs >= 24 || (fs >= 18.66 && wt >= 700) ? 3 : 4.5;
+        if (ratio < need) {
+          stats.contrast++;
+          xrayItems.push({ el, kind: 'contrast', label: `${ratio.toFixed(1)}:1` });
+        }
+      }
+    }
+    renderThumb();
+    drawXray();
+    send({ t: 'xray-stats', stats });
+  };
+  const setXray = (cfg) => {
+    xrayCfg = { touch: !!cfg?.touch, overflow: !!cfg?.overflow, contrast: !!cfg?.contrast, thumb: !!cfg?.thumb };
+    const want = xrayCfg.touch || xrayCfg.overflow || xrayCfg.contrast || xrayCfg.thumb;
+    if (!want) {
+      if (xrayOn) {
+        xrayOn = false;
+        removeEventListener('scroll', queueXrayDraw, { capture: true });
+        removeEventListener('resize', scanXray);
+        xrayHost?.remove();
+        xrayHost = xrayRoot = null;
+        xrayItems = [];
+      }
+      send({ t: 'xray-stats', stats: { touch: 0, overflow: 0, contrast: 0 } });
+      return;
+    }
+    ensureXrayHost();
+    if (!xrayOn) {
+      xrayOn = true;
+      addEventListener('scroll', queueXrayDraw, { capture: true, passive: true });
+      addEventListener('resize', scanXray, { passive: true });
+    }
+    scanXray();
   };
 
   addEventListener('message', (e) => {
@@ -977,6 +1283,13 @@
     else if (m.t === 'take-hover') runTakeHover(m.step);
     else if (m.t === 'take-run') runTakeStep(m.step);
     else if (m.t === 'take-end') { takePlaying = false; send({ t: 'ptr', out: true }); }
+    else if (m.t === 'sync-in') syncIn = !!m.on;
+    else if (m.t === 'sync-run') runTakeStep(m.step, { silent: true });
+    else if (m.t === 'priv-pick') setPrivPick(!!m.on);
+    else if (m.t === 'priv-auto') privAuto();
+    else if (m.t === 'priv-undo') privUndo();
+    else if (m.t === 'priv-clear') privClear();
+    else if (m.t === 'xray') setXray(m.cfg, !!m.force);
     else if (m.t === 'scroll' && c.syncScroll) {
       const r = root();
       const x = Math.round(m.x * Math.max(0, r.scrollWidth - innerWidth));

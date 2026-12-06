@@ -7,7 +7,9 @@ import { initAnnotate, setDrawing, toggleDrawing, isDrawing, rehost, undo as und
 import { BG_PRESETS, presetCss, getBgImage, setBgImage, renderBackground } from './recbg.js';
 import { parseFmp4, writeMp4, originOf, durationOf, videoTrackOf, decoderConfig, videoSamples } from './mp4.js';
 import { SPEED, detectIdle, segmentsOf, outDuration, needsRender, cutAround, addCut } from './timeline.js';
-import { initTakes, toggleTakes, onTakeEvent, takeFrameReady, isTakeRecording, isTakePlaying, stopTakeRec, stopTakePlay } from './takes.js';
+import { initTakes, toggleTakes, onTakeEvent, takeFrameReady, isTakeRecording, isTakePlaying, stopTakeRec, stopTakePlay, runTakeForBatch } from './takes.js';
+import { initQaTools, toggleXrayPopover, togglePrivacy, setPrivPick, isPrivPicking, privUndo, onPrivCount, onXrayStats, qaFrameReady } from './xray.js';
+import { initBatch, openBatch, closeBatch, isBatchRunning, stopBatch } from './batch.js';
 
 const ext = typeof chrome !== 'undefined' && !!chrome.runtime?.id;
 const MAJOR = chromeMajor();
@@ -30,6 +32,7 @@ const DEFAULTS = {
   hideScrollbars: true,
   syncNav: true,
   syncScroll: false,
+  syncInput: false,
   clock: 'fixed',
   battery: 100,
   lang: '',
@@ -148,7 +151,7 @@ function frameConfig(p) {
     ua: id.ua, platform: id.platform, vendor: id.vendor, uaData: id.uaData,
     sw: p.land ? L.sh : L.sw, sh: p.land ? L.sw : L.sh, dpr: d.dpr,
     touchDevice, touch: S.touch && touchDevice,
-    hideSb: S.hideScrollbars && touchDevice, syncScroll: S.syncScroll,
+    hideSb: S.hideScrollbars && touchDevice, syncScroll: S.syncScroll, syncInput: S.syncInput,
     lang: S.lang || null, tz: S.tz || null, vision: S.vision !== 'none' ? S.vision : null, geo: geoValue(), ptr: touchesVisible(), sy: !!p.ovl?.follow,
     env: envOf(p),
   };
@@ -800,7 +803,7 @@ addEventListener('message', (e) => {
   const p = panes.find((x) => x.iframe && x.iframe.contentWindow === e.source);
   if (!p) return;
   switch (m.t) {
-    case 'nav': onNav(p, m); overlayFrameReady(p); takeFrameReady(p, m.url, m.ready); break;
+    case 'nav': onNav(p, m); overlayFrameReady(p); takeFrameReady(p, m.url, m.ready); if (m.ready) qaFrameReady(p); break;
     case 'focus': setActive(p); break;
     case 'theme': applyTheme(p, m.color, m.meta); break;
     case 'ptr':
@@ -813,6 +816,11 @@ addEventListener('message', (e) => {
     case 'act': logAct(); break;
     case 'mark': addRecMark(); break;
     case 'take-ev': onTakeEvent(p, m.ev); break;
+    case 'sync-ev':
+      if (S.syncInput) for (const q of panes) if (q !== p) q.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'sync-run', step: m.ev }, '*');
+      break;
+    case 'priv-n': onPrivCount(p, m.n); break;
+    case 'xray-stats': onXrayStats(p, m.stats); break;
     case 'kd': logAct(); if (rec?.worker && rec.opts.keys && (rec.spec.kind === 'all' || p === rec.spec.pane)) keyHud.push(m.kind, m.k); break;
     case 'sy': overlayScroll(p, m); break;
     case 'scroll':
@@ -997,7 +1005,7 @@ function screenPointer(p, e) {
 
 /* Opciones de grabación: qué se graba, formato del lienzo, zoom automático, micrófono y cámara */
 const FORMATS = { original: null, '9:16': [1080, 1920], '1:1': [1440, 1440], '16:9': [1920, 1080] };
-const REC_DEFAULTS = { kind: 'device', format: 'original', zoom: '1.5', mic: false, cam: false, keys: false, bg: 'auto' };
+const REC_DEFAULTS = { kind: 'device', format: 'original', zoom: '1.5', tilt: '0', mic: false, cam: false, keys: false, bg: 'auto' };
 let bgThumb = null; // URL de la imagen de fondo guardada (o null)
 
 // Fondo que de verdad se usa: sin formato fijo no hay margen; el desenfoque necesita «Solo pantalla»
@@ -1030,6 +1038,7 @@ function reflectRecSetup() {
   const kind = o.kind === 'all' && panes.length < 2 ? 'device' : o.kind;
   const eff = effectiveBg(o, kind);
   $('#recsetup .recbg').classList.toggle('off', !FORMATS[o.format]);
+  $('#recsetup .rectilt').classList.toggle('off', !FORMATS[o.format]);
   for (const b of $$('#recsetup .bgsw button')) {
     const v = b.dataset.v;
     if (BG_PRESETS[v]) b.style.setProperty('--sw', presetCss(v));
@@ -1152,9 +1161,10 @@ async function beginRecording(spec) {
   }
   track.contentHint = 'motion';
   const fmt = canCompose ? FORMATS[o.format] : null;
+  const tilt = fmt ? (+o.tilt || 0) : 0;
   rec = {
     spec, opts: o, target, stream, track, media, prevFrozen, fmt, size: null, box: null,
-    margin: fmt ? (spec.kind === 'all' ? 0.94 : 0.9) : 1,
+    margin: fmt ? (tilt ? 0.84 : spec.kind === 'all' ? 0.94 : 0.9) : 1,
     worker: null, gen: null, audioCtx: null,
     bubble: { ...(S.recBubble || { x: 0, y: 0, d: 0.24 }), on: !!media?.getVideoTracks().length },
     mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null,
@@ -1169,8 +1179,9 @@ async function beginRecording(spec) {
   // la pantalla. Una captura ajustada al borde hace que Chromium cambie el DPR de la pestaña
   // (2 → 2.0000000298) y los iframes de otro origen se maquetan más anchos (402 → 503 px).
   const cropScreen = bare && canCompose;
+  const cropDevice = tilt > 0 && spec.kind === 'device' && canCompose;
   if (bare && !cropScreen) target.classList.add('rec-tight');
-  rec.view = cropScreen ? bare.screen : target;
+  rec.view = cropScreen ? bare.screen : cropDevice ? spec.pane.device : target;
   if (spec.kind === 'all') document.body.classList.add('rec-all');
   track.addEventListener('ended', stopRecording);
 
@@ -1203,10 +1214,11 @@ async function beginRecording(spec) {
     const tr = target.getBoundingClientRect(), vr = rec.view.getBoundingClientRect();
     const crop = rec.view === target ? null
       : { x: (vr.left - tr.left) / tr.width, y: (vr.top - tr.top) / tr.height, w: vr.width / tr.width, h: vr.height / tr.height };
+    const devRad = cropDevice ? (parseFloat(getComputedStyle(spec.pane.device).borderRadius) || 44) / Math.max(1, spec.pane.device.offsetWidth) : 0;
     worker.postMessage({
       type: 'init', src: proc.readable, crop, out: gen.writable, cam: camReadable,
-      W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, margin: rec.margin,
-      round: fmt && spec.kind === 'screen' ? 0.085 : 0, bubble: rec.bubble,
+      W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, tilt, margin: rec.margin,
+      round: fmt && spec.kind === 'screen' ? 0.085 : cropDevice ? devRad : 0, bubble: rec.bubble,
       bgImg: rec.bgArt?.bitmap || null, blur: bgKind === 'blur',
     }, [proc.readable, gen.writable, ...(camReadable ? [camReadable] : []), ...(rec.bgArt ? [rec.bgArt.bitmap] : [])]);
     if (camTrack) $('video', $('#cambubble')).srcObject = new MediaStream([camTrack]);
@@ -1258,8 +1270,13 @@ function feedFocus(p, x, y, down) {
   p.ptrDown = down;
   // solo el dispositivo que se graba mueve la cámara (en «Todos», cualquiera)
   if (!rec?.worker || (rec.spec.kind !== 'all' && p !== rec.spec.pane)) return;
-  const phase = down && !was ? 'down' : down ? 'move' : was ? 'up' : null;
+  const phase = down && !was ? 'down' : down ? 'move' : was ? 'up' : (rec.fmt && +rec.opts.tilt > 0 ? 'hover' : null);
   if (!phase) return;
+  if (phase === 'hover') {
+    const now = performance.now();
+    if (now - (p.hoverT || 0) < 32) return;
+    p.hoverT = now;
+  }
   // geometría medida una vez por gesto: nada de lecturas de layout en cada pointermove
   if (phase === 'down' || !p.focusGeo) {
     const r = p.screen.getBoundingClientRect();
@@ -1512,6 +1529,104 @@ async function finishRecording(chunks, type, meta = {}) {
     download(raw, name);
     toast('Video guardado');
   }
+}
+
+// Graba una variante del lote reutilizando la pista maestra (clonada) sin abrir el editor
+async function recordBatchVariant({ stream, pane, take, fileName: outName }) {
+  const o = recOpts();
+  const kind = o.kind === 'screen' ? 'screen' : 'device';
+  const spec = { kind, pane, opts: o };
+  const bare = kind === 'screen' ? pane : null;
+  const prevFrozen = bare?.frozenScale || 0;
+  if (bare) { bare.frozenScale = bare.scale; bare.bare = true; render(bare); }
+  const target = recTarget(spec);
+  const track = stream.getVideoTracks()[0].clone();
+  const wrapStream = new MediaStream([track]);
+  const fmt = canCompose ? FORMATS[o.format] : null;
+  const tilt = fmt ? (+o.tilt || 0) : 0;
+  rec = {
+    spec, opts: o, target, stream: wrapStream, track, media: null, prevFrozen, fmt, size: null, box: null,
+    margin: fmt ? (tilt ? 0.84 : 0.9) : 1,
+    worker: null, gen: null, audioCtx: null,
+    bubble: { x: 0.84, y: 0.86, d: 0.24, on: false },
+    mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null,
+    marks: [], acts: [],
+  };
+  const recBg = S.bg || getComputedStyle(document.body).backgroundColor;
+  rec.bgColor = recBg;
+  target.style.setProperty('--rec-bg', recBg);
+  target.classList.add('rec-target');
+  const cropScreen = bare && canCompose;
+  const cropDevice = tilt > 0 && kind === 'device' && canCompose;
+  if (bare && !cropScreen) target.classList.add('rec-tight');
+  rec.view = cropScreen ? bare.screen : cropDevice ? pane.device : target;
+
+  await nextFrame();
+  let captured = false;
+  try { if (window.RestrictionTarget && track.restrictTo) { await track.restrictTo(await RestrictionTarget.fromElement(target)); captured = true; } } catch {}
+  if (!captured) {
+    try { if (window.CropTarget && track.cropTo) await track.cropTo(await CropTarget.fromElement(target)); } catch {}
+  }
+
+  let videoTrack = track;
+  if (canCompose) {
+    const proc = new MediaStreamTrackProcessor({ track });
+    const gen = new MediaStreamTrackGenerator({ kind: 'video' });
+    const bgKind = effectiveBg(o, kind);
+    if (fmt && bgKind !== 'auto' && bgKind !== 'blur') rec.bgArt = await renderBackground(bgKind, fmt[0], fmt[1]).catch(() => null);
+    if (!rec) return false;
+    const worker = new Worker('rec-worker.js');
+    rec.worker = worker;
+    rec.gen = gen;
+    placeRecUi(true);
+    worker.onmessage = (e) => { if (e.data.type === 'size' && rec) { rec.size = [e.data.W, e.data.H]; placeRecUi(); } };
+    const tr = target.getBoundingClientRect(), vr = rec.view.getBoundingClientRect();
+    const crop = rec.view === target ? null
+      : { x: (vr.left - tr.left) / tr.width, y: (vr.top - tr.top) / tr.height, w: vr.width / tr.width, h: vr.height / tr.height };
+    const devRad = cropDevice ? (parseFloat(getComputedStyle(pane.device).borderRadius) || 44) / Math.max(1, pane.device.offsetWidth) : 0;
+    worker.postMessage({
+      type: 'init', src: proc.readable, crop, out: gen.writable, cam: null,
+      W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, tilt, margin: rec.margin,
+      round: fmt && kind === 'screen' ? 0.085 : cropDevice ? devRad : 0, bubble: rec.bubble,
+      bgImg: rec.bgArt?.bitmap || null, blur: bgKind === 'blur',
+    }, [proc.readable, gen.writable, ...(rec.bgArt ? [rec.bgArt.bitmap] : [])]);
+    videoTrack = gen;
+  }
+  setPointerTracking();
+  await wait(250);
+  if (!rec) return false;
+
+  const types = canCompose
+    ? ['video/mp4;codecs=avc1.640033,mp4a.40.2', 'video/mp4;codecs=avc1.640033', 'video/webm;codecs=vp9,opus', 'video/webm']
+    : ['video/mp4;codecs=avc3.640033,mp4a.40.2', 'video/mp4;codecs=avc3.640033', 'video/webm;codecs=vp9,opus', 'video/webm'];
+  const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  const r = target.getBoundingClientRect();
+  const px = fmt ? fmt[0] * fmt[1] : r.width * r.height * devicePixelRatio * devicePixelRatio;
+  const videoBitsPerSecond = Math.round(Math.min(25e6, Math.max(8e6, px * 60 * 0.12)));
+  const mr = new MediaRecorder(new MediaStream([videoTrack]), { mimeType, videoBitsPerSecond });
+  const chunks = [];
+  mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  const stoppedP = new Promise((res) => { mr.onstop = res; });
+  mr.start(500);
+  rec.mr = mr;
+  rec.t0 = performance.now();
+
+  const ok = await runTakeForBatch(take, pane, { reset: true });
+  if (mr.state !== 'inactive') mr.stop();
+  await stoppedP;
+  cleanupRecording();
+  if (!ok || !chunks.length) return false;
+
+  const type = mr.mimeType || mimeType || 'video/webm';
+  const raw = new Blob(chunks, { type });
+  if (!type.includes('mp4')) { download(raw, outName.replace(/\.mp4$/, '.webm')); return true; }
+  try {
+    const parsed = parseFmp4(await raw.arrayBuffer());
+    download(new Blob([writeMp4(parsed)], { type: 'video/mp4' }), outName);
+  } catch {
+    download(raw, outName);
+  }
+  return true;
 }
 
 function updateRecUi() {
@@ -2270,6 +2385,7 @@ async function setSetting(key, value) {
     panes.forEach(mountFrame);
   }
   if (key === 'keyboard' && !value) panes.forEach((p) => hideKb(p));
+  if (key === 'syncInput') for (const p of panes) p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'sync-in', on: !!value }, '*');
   save();
 }
 
@@ -2410,7 +2526,13 @@ addEventListener('keydown', (e) => {
     if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); undoDrawing(); return; }
     if (e.key === 'Escape' && [...$$('.popover')].every((x) => x.hidden)) { e.preventDefault(); setDrawing(false); return; }
   }
+  if (isPrivPicking()) {
+    if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); privUndo(); return; }
+    if (e.key === 'Escape' && [...$$('.popover')].every((x) => x.hidden)) { e.preventDefault(); setPrivPick(false); return; }
+  }
   if (e.key === 'Escape') {
+    if (!$('#batchmodal').hidden) { closeBatch(); return; }
+    if (isBatchRunning()) { stopBatch(); return; }
     if (rec && !rec.mr) { stopRecording(); return; }
     if (isTakeRecording()) { stopTakeRec(); return; }
     if (isTakePlaying()) { stopTakePlay(); return; }
@@ -2430,6 +2552,8 @@ addEventListener('keydown', (e) => {
     case 't': toggleTakes(); break;
     case 'p': togglePresent(); break;
     case 'a': toggleDrawing(); break;
+    case 'b': togglePrivacy(); break;
+    case 'x': toggleXrayPopover(); break;
     case 'o': if (!toggleOverlay(p)) toast('Este dispositivo no tiene capa de diseño'); break;
     case 'n': addDevice(); break;
     case '0': S.zoom = 'fit'; reflectSettings(); panes.forEach(applyScale); save(); break;
@@ -2458,9 +2582,26 @@ new ResizeObserver(relayout).observe(stage);
   initAnnotate({ hostFor: () => rec?.target || panesEl, onActivity: () => logAct(), onChange: (on) => $('#drawbtn').classList.toggle('on', on) });
   $('#drawbtn').addEventListener('click', toggleDrawing);
   initOverlay({ panes: () => panes, frameOf: (p) => p.iframe?.contentWindow, modeFull: () => S.mode === 'full' });
+  initQaTools({ panes: () => panes, activePane: () => active || panes[0] });
+  initBatch({
+    activePane: () => active || panes[0],
+    deviceById: (id) => byId.get(ALIASES[id] || id) || myMap.get(id),
+    currentTheme: () => S.theme,
+    currentLang: () => S.lang,
+    applyVariant: async (pane, { deviceId, theme, lang }) => {
+      if (deviceId && pane.deviceId !== deviceId) await changeDevice(pane, deviceId);
+      if (theme != null && S.theme !== theme) await setSetting('theme', theme);
+      if (lang != null && S.lang !== lang) await setSetting('lang', lang);
+      await nextFrame();
+      await wait(160);
+    },
+    recordVariant: (opts) => recordBatchVariant(opts),
+    abortVariant: () => { if (isTakePlaying()) stopTakePlay(); else if (rec) stopRecording(); },
+  });
   initTakes({
     activePane: () => active || panes[0],
     deviceName: (p) => deviceOf(p).name,
+    openBatch: (take) => openBatch(take),
     reloadUrl: (p, url) => {
       p.url = url;
       p.expectUntil = Date.now() + 4000;

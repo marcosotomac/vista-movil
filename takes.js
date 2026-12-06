@@ -1,14 +1,14 @@
 // Tomas repetibles: graba toques, scroll y escritura una vez y los reproduce igual en cualquier
-// dispositivo, tema o idioma (solo para ver o grabando el video de principio a fin).
-import { $, $$, el, toast, openPopover, closePopovers } from './ui.js';
+// dispositivo, tema o idioma (solo para ver, grabando video o exportando a Playwright/JSON).
+import { $, el, toast, openPopover, closePopovers, showMenu } from './ui.js';
 
 const STORE_KEY = 'vm_takes_v1';
 const ext = typeof chrome !== 'undefined' && !!chrome.storage?.local;
 
 let ctx = null;
 let list = [];
-let recT = null;   // { pane, url, device, t0, steps, timer }
-let playT = null;  // { take, pane, cancelled, timers, waitNav, withVideo, timer, t0 }
+let recT = null;   // { pane, url, lastUrl, device, vp, t0, steps, timer }
+let playT = null;  // { take, pane, cancelled, timers, waitNav, navSeq, withVideo, timer, t0 }
 let resetOnReplay = true;
 
 async function loadTakes() {
@@ -31,12 +31,14 @@ function saveTakes() {
 
 export const isTakeRecording = () => !!recT;
 export const isTakePlaying = () => !!playT;
+export const getTakes = () => list;
 
 export async function initTakes(c) {
   ctx = c;
   list = await loadTakes();
   const pop = $('#takes');
   const btn = $('#takesbtn');
+  const imp = $('#takeimport');
 
   btn.addEventListener('click', () => {
     if (recT) { stopTakeRec(); return; }
@@ -53,25 +55,174 @@ export async function initTakes(c) {
   $('[data-a="reset"]', pop).checked = resetOnReplay;
   $('[data-a="reset"]', pop).addEventListener('change', (e) => { resetOnReplay = e.target.checked; });
 
+  imp.addEventListener('change', async () => {
+    const f = imp.files[0];
+    imp.value = '';
+    if (!f) return;
+    try {
+      const raw = JSON.parse(await f.text());
+      const items = Array.isArray(raw) ? raw : [raw];
+      let added = 0;
+      for (const x of items) {
+        if (!x || !Array.isArray(x.steps) || !x.steps.length) continue;
+        list.unshift({
+          id: 'tk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          name: String(x.name || 'Toma importada').slice(0, 60),
+          url: String(x.url || ''),
+          device: String(x.device || ''),
+          vp: x.vp && x.vp.w && x.vp.h ? { w: +x.vp.w, h: +x.vp.h } : null,
+          dur: Math.max(400, Number(x.dur) || ((x.steps.at(-1)?.t || 0) + 450)),
+          steps: x.steps,
+          created: Date.now(),
+        });
+        added++;
+      }
+      if (!added) { toast('Ese archivo no contiene tomas válidas'); return; }
+      if (list.length > 30) list.length = 30;
+      saveTakes();
+      renderList();
+      toast(added === 1 ? 'Toma importada' : `${added} tomas importadas`);
+    } catch {
+      toast('No se pudo leer el archivo JSON');
+    }
+  });
+
   pop.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     const act = b.dataset.a;
     if (act === 'new') { startTakeRec(); return; }
+    if (act === 'import') { imp.click(); return; }
     const row = b.closest('.tk-row');
     if (!row) return;
     const take = list.find((x) => x.id === row.dataset.id);
     if (!take) return;
     if (act === 'play') playTake(take, false);
     else if (act === 'recplay') playTake(take, true);
-    else if (act === 'rename') renameRow(row, take);
-    else if (act === 'del') {
+    else if (act === 'more') takeMenu(b, row, take);
+  });
+}
+
+function slug(s) {
+  return String(s || 'toma').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'toma';
+}
+
+function downloadText(text, name, mime) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+// Convierte una toma grabada en un test limpio de Playwright (.spec.ts)
+export function takeToPlaywright(take) {
+  const q = (s) => JSON.stringify(String(s ?? ''));
+  const lines = [];
+  lines.push("import { test, expect } from '@playwright/test';");
+  lines.push('');
+  if (take.vp?.w && take.vp?.h) {
+    lines.push(`test.use({ viewport: { width: ${take.vp.w}, height: ${take.vp.h} }, hasTouch: true });`);
+    lines.push('');
+  }
+  lines.push(`test(${q(take.name || 'Toma grabada')}, async ({ page }) => {`);
+  if (take.url) lines.push(`  await page.goto(${q(take.url)});`);
+
+  const steps = take.steps || [];
+  let i = 0;
+  while (i < steps.length) {
+    const st = steps[i];
+    if (st.k === 'scroll') {
+      // agrupa keyframes seguidos del mismo contenedor en un solo scroll final
+      let last = st;
+      while (i + 1 < steps.length && steps[i + 1].k === 'scroll' && steps[i + 1].sel === st.sel) { i++; last = steps[i]; }
+      if (last.sel) {
+        lines.push(`  await page.locator(${q(last.sel)}).evaluate((el) => el.scrollTo(${last.x}, ${last.y}));`);
+      } else {
+        lines.push(`  await page.evaluate(() => window.scrollTo(${last.x}, ${last.y}));`);
+      }
+      i++;
+      continue;
+    }
+    if (st.k === 'char' || st.k === 'selall' || (st.k === 'key' && st.key === 'Backspace')) {
+      // agrupa pulsaciones de escritura sobre el mismo campo en un fill() limpio
+      const sel = st.sel;
+      let buf = '';
+      let j = i;
+      while (j < steps.length) {
+        const x = steps[j];
+        if (x.sel !== sel) break;
+        if (x.k === 'char') buf += x.ch;
+        else if (x.k === 'selall') buf = '';
+        else if (x.k === 'key' && x.key === 'Backspace') buf = buf.slice(0, -1);
+        else break;
+        j++;
+      }
+      if (sel) lines.push(`  await page.locator(${q(sel)}).fill(${q(buf)});`);
+      else if (buf) lines.push(`  await page.keyboard.type(${q(buf)});`);
+      i = j;
+      continue;
+    }
+    if (st.k === 'tap') {
+      // si justo después viene escritura sobre el mismo selector, fill() ya hace focus/click
+      const next = steps[i + 1];
+      if (st.sel && next && next.sel === st.sel && (next.k === 'char' || next.k === 'setval')) { i++; continue; }
+      if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).click();`);
+      else lines.push(`  await page.mouse.click(${Math.round((st.rx || 0.5) * (take.vp?.w || 390))}, ${Math.round((st.ry || 0.5) * (take.vp?.h || 844))});`);
+    } else if (st.k === 'setval') {
+      if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).fill(${q(st.val ?? '')});`);
+    } else if (st.k === 'select') {
+      if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).selectOption(${q(st.val ?? '')});`);
+    } else if (st.k === 'key') {
+      if (st.sel) lines.push(`  await page.locator(${q(st.sel)}).press(${q(st.key)});`);
+      else lines.push(`  await page.keyboard.press(${q(st.key)});`);
+    } else if (st.k === 'waitnav') {
+      lines.push(`  await page.waitForLoadState('domcontentloaded');`);
+    }
+    i++;
+  }
+  lines.push('});');
+  lines.push('');
+  return lines.join('\n');
+}
+
+function takeMenu(anchor, row, take) {
+  const items = [];
+  if (ctx.openBatch) {
+    items.push({ text: 'Grabar lote multi-versión…', run: () => ctx.openBatch(take) });
+    items.push('-');
+  }
+  items.push({
+    text: 'Copiar test de Playwright',
+    run: async () => {
+      const code = takeToPlaywright(take);
+      try { await navigator.clipboard.writeText(code); toast('Test de Playwright copiado'); }
+      catch { downloadText(code, `${slug(take.name)}.spec.ts`, 'text/typescript'); toast('Descargado como .spec.ts'); }
+    },
+  });
+  items.push({
+    text: 'Descargar Playwright (.spec.ts)',
+    run: () => { downloadText(takeToPlaywright(take), `${slug(take.name)}.spec.ts`, 'text/typescript'); toast('Archivo .spec.ts guardado'); },
+  });
+  items.push({
+    text: 'Exportar toma (.json)',
+    run: () => { downloadText(JSON.stringify(take, null, 2), `${slug(take.name)}.take.json`, 'application/json'); toast('Toma exportada'); },
+  });
+  items.push('-');
+  items.push({
+    text: 'Renombrar',
+    run: () => { openPopover($('#takes'), $('#takesbtn')); const r = $(`#takes .tk-row[data-id="${take.id}"]`); if (r) renameRow(r, take); },
+  });
+  items.push({
+    text: 'Eliminar',
+    run: () => {
       list = list.filter((x) => x.id !== take.id);
       saveTakes();
       renderList();
       toast('Toma eliminada');
-    }
+    },
   });
+  showMenu(anchor, items);
 }
 
 export function toggleTakes() {
@@ -109,7 +260,7 @@ function renderList() {
   const ul = $('.tk-list', pop);
   empty.hidden = list.length > 0;
   body.hidden = list.length === 0;
-  if (!list.length) return;
+  if (!list.length) { ul.replaceChildren(); return; }
   ul.replaceChildren(...list.map((tk) => {
     const acts = countActions(tk.steps);
     const meta = [fmtDur(tk.dur), `${acts} ${acts === 1 ? 'acción' : 'acciones'}`, hostOf(tk.url)].filter(Boolean).join(' · ');
@@ -121,8 +272,7 @@ function renderList() {
       el('div', { className: 'tk-acts' },
         iconBtn('play', '#i-play', 'Reproducir en este dispositivo'),
         iconBtn('recplay', '#i-record', 'Reproducir y grabar video'),
-        iconBtn('rename', '#i-pen', 'Renombrar'),
-        iconBtn('del', '#i-trash', 'Eliminar'),
+        iconBtn('more', '#i-dots', 'Más opciones (lote, Playwright, JSON…)'),
       ),
     );
     row.dataset.id = tk.id;
@@ -178,7 +328,7 @@ export function startTakeRec() {
   const p = ctx.activePane();
   if (!p || !p.url) { toast('Primero abre una página para grabar una toma'); return; }
   closePopovers();
-  recT = { pane: p, url: p.url, lastUrl: p.url, device: ctx.deviceName(p), t0: performance.now(), steps: [], timer: 0 };
+  recT = { pane: p, url: p.url, lastUrl: p.url, device: ctx.deviceName(p), vp: p.L ? { w: p.L.vw, h: p.L.vh } : null, t0: performance.now(), steps: [], timer: 0 };
   recT.timer = setInterval(updatePill, 200);
   updatePill();
   p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'take-rec', on: true }, '*');
@@ -206,6 +356,7 @@ export function stopTakeRec({ discard = false } = {}) {
     name: host ? `Toma ${num} · ${host}` : `Toma ${num}`,
     url: r.url,
     device: r.device,
+    vp: r.vp,
     dur,
     steps,
     created: Date.now(),
@@ -374,4 +525,25 @@ export function stopTakePlay() {
   const wasVideo = playT.withVideo;
   finishPlay(playT, true);
   if (wasVideo) ctx.stopVideoRec();
+}
+
+// Reproducción controlada por el modo lote: devuelve una promesa que resuelve al terminar o cancelar
+export async function runTakeForBatch(take, pane, { reset = true } = {}) {
+  if (recT || playT) return false;
+  const run = { take, pane, cancelled: false, timers: [], waitNav: null, navSeq: 0, withVideo: true, timer: 0, t0: performance.now() };
+  playT = run;
+  ctx.onPlayChange(true);
+  if (reset && take.url) {
+    const w = waitForNav(pane, 7000);
+    ctx.reloadUrl(pane, take.url);
+    await w;
+    if (run.cancelled) return false;
+    await sleep(250);
+  }
+  run.t0 = performance.now();
+  await runSteps(run);
+  const ok = !run.cancelled;
+  if (ok) await sleep(450);
+  finishPlay(run, !ok);
+  return ok;
 }

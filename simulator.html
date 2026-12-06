@@ -30,6 +30,8 @@
     <symbol id="i-scissors" viewBox="0 0 20 20"><circle cx="5.5" cy="6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="5.5" cy="14" r="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.6 7.2 16.5 14M7.6 12.8 16.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
     <symbol id="i-ff" viewBox="0 0 20 20"><path d="M3 5.6v8.8c0 .5.6.8 1 .5l5.8-4.4a.6.6 0 0 0 0-1L4 5.1c-.4-.3-1 0-1 .5zM10.4 5.6v8.8c0 .5.6.8 1 .5l5.8-4.4a.6.6 0 0 0 0-1l-5.8-4.4c-.4-.3-1 0-1 .5z" fill="currentColor"/></symbol>
     <symbol id="i-repeat" viewBox="0 0 20 20"><path d="M14.5 4.2 17 6.5l-2.5 2.3M5.5 15.8 3 13.5l2.5-2.3M16.6 6.5H7.2A3.2 3.2 0 0 0 4 9.7v.3M3.4 13.5h9.4a3.2 3.2 0 0 0 3.2-3.2V10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eyeoff" viewBox="0 0 20 20"><path d="M3 10s2.6-4.8 7-4.8c1.3 0 2.5.4 3.5 1M17 10s-2.6 4.8-7 4.8c-1.3 0-2.5-.4-3.5-1M8.2 8.2a2.5 2.5 0 0 0 3.6 3.6M3.5 3.5l13 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-xray" viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="10" cy="10" r="2.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3.5v2M10 14.5v2M3.5 10h2M14.5 10h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
     <symbol id="i-x" viewBox="0 0 20 20"><path d="m6 6 8 8M14 6l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 20 20"><path d="M6 3.8h8a.8.8 0 0 1 .8.8v11.6L10 13l-4.8 3.2V4.6a.8.8 0 0 1 .8-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-out" viewBox="0 0 20 20"><path d="M8.5 5H6a1.5 1.5 0 0 0-1.5 1.5v7.5A1.5 1.5 0 0 0 6 15.5h7.5A1.5 1.5 0 0 0 15 14v-2.5M11.5 4.5h4v4M15.5 4.5 9.5 10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -87,7 +89,13 @@
       <i class="dot"></i><span class="lbl">Toma</span><span class="t">0:00</span>
       <button class="rp" id="takestop" title="Detener (T)"><svg><use href="#i-stop"/></svg></button>
     </div>
+    <div class="rec-pill batch-pill" id="batchpill" hidden>
+      <i class="dot"></i><span class="lbl">Lote</span><span class="t">1/1</span>
+      <button class="rp" id="batchstop" title="Detener lote"><svg><use href="#i-stop"/></svg></button>
+    </div>
     <button class="ib" id="drawbtn" title="Dibujar sobre la pantalla (A)"><svg><use href="#i-pen"/></svg></button>
+    <button class="ib" id="privbtn" title="Modo privacidad: censurar datos (B)"><svg><use href="#i-eyeoff"/></svg></button>
+    <button class="ib" id="xraybtn" title="Rayos X de UX móvil (X)"><svg><use href="#i-xray"/></svg></button>
     <button class="ib" id="presentbtn" title="Modo presentación (P)"><svg><use href="#i-present"/></svg></button>
     <button class="ib" id="settingsbtn" title="Ajustes"><svg><use href="#i-sliders"/></svg></button>
   </div>
@@ -161,6 +169,7 @@
     <div class="sec">
       <label class="row"><span>Sincronizar navegación</span><input type="checkbox" class="switch" data-key="syncNav"></label>
       <label class="row"><span>Sincronizar scroll</span><input type="checkbox" class="switch" data-key="syncScroll"></label>
+      <label class="row" title="Refleja toques, escritura y selects en todos los dispositivos abiertos"><span>Sincronizar interacciones</span><input type="checkbox" class="switch" data-key="syncInput"></label>
     </div>
   </div>
 
@@ -265,6 +274,8 @@
       <div><kbd>M</kbd> Marcar al grabar</div>
       <div><kbd>T</kbd> Tomas repetibles</div>
       <div><kbd>A</kbd> Dibujar</div>
+      <div><kbd>B</kbd> Modo privacidad</div>
+      <div><kbd>X</kbd> Rayos X UX</div>
       <div><kbd>O</kbd> Capa de diseño</div>
       <div><kbd>P</kbd> Presentación</div>
       <div><kbd>0</kbd> Ajustar zoom</div>
@@ -300,13 +311,15 @@
   <div class="lg-list"></div>
 </div>
 <div class="popover" id="takes" hidden>
+  <input type="file" id="takeimport" accept=".json,application/json" hidden>
   <div class="tk-empty">
     <svg class="ov-ico"><use href="#i-repeat"/></svg>
     <p><b>Repite una demo exacta</b>Graba tus toques, scroll y escritura una vez y reprodúcelos en cualquier dispositivo, tema o idioma.</p>
     <button class="rec-go" data-a="new"><i></i>Grabar nueva toma</button>
+    <button class="lnk tk-imp" data-a="import">Importar toma (.json)</button>
   </div>
   <div class="tk-body" hidden>
-    <div class="tk-head"><span class="sec-title">Tomas</span><button class="tk-new" data-a="new"><i></i>Grabar toma</button></div>
+    <div class="tk-head"><span class="sec-title">Tomas</span><div class="tk-hacts"><button class="lnk" data-a="import" title="Importar tomas desde JSON">Importar</button><button class="tk-new" data-a="new"><i></i>Grabar toma</button></div></div>
     <div class="tk-list"></div>
     <div class="sec tk-foot">
       <label class="row"><span>Volver a la URL inicial</span><input type="checkbox" class="switch" data-a="reset" checked></label>
@@ -330,6 +343,30 @@
   <i class="db-sep"></i>
   <button class="db-ib" data-a="clear" title="Borrar todo"><svg><use href="#i-trash"/></svg></button>
   <button class="db-done" data-a="done">Listo</button>
+</div>
+<div id="privbar" hidden>
+  <span class="pb-cnt">Clic en un dato para censurar</span>
+  <i class="db-sep"></i>
+  <button class="pb-btn" data-a="auto" title="Detectar correos, montos, tarjetas y claves">Auto</button>
+  <button class="pb-btn" data-a="undo" title="Deshacer último (⌘Z)" disabled>Deshacer</button>
+  <button class="pb-btn danger" data-a="clear" hidden>Limpiar</button>
+  <button class="db-done" data-a="done">Listo</button>
+</div>
+<div class="popover" id="xray" hidden>
+  <div class="xr-head">
+    <span class="sec-title">Rayos X de UX móvil</span>
+    <span class="xr-sum">Activa una capa para auditar la pantalla.</span>
+  </div>
+  <div class="sec">
+    <label class="row"><span><i class="xr-dot touch"></i>Objetivos táctiles (&lt; 44 px)<b class="xr-b" data-xb="touch" hidden>0</b></span><input type="checkbox" class="switch" data-xk="touch"></label>
+    <label class="row"><span><i class="xr-dot overflow"></i>Overflow horizontal<b class="xr-b" data-xb="overflow" hidden>0</b></span><input type="checkbox" class="switch" data-xk="overflow"></label>
+    <label class="row"><span><i class="xr-dot contrast"></i>Contraste WCAG AA<b class="xr-b" data-xb="contrast" hidden>0</b></span><input type="checkbox" class="switch" data-xk="contrast"></label>
+    <label class="row"><span><i class="xr-dot thumb"></i>Alcance del pulgar y áreas seguras</span><input type="checkbox" class="switch" data-xk="thumb"></label>
+  </div>
+  <div class="sec xr-acts">
+    <button data-a="rescan" disabled>Re-escanear</button>
+    <button data-a="clear" hidden>Apagar todo</button>
+  </div>
 </div>
 <div id="countdown" hidden><span></span></div>
 <div class="popover" id="recsetup" hidden>
@@ -357,6 +394,7 @@
   </div>
   <div class="sec">
     <div class="row"><span>Zoom automático</span><div class="seg small" data-rk="zoom"><button data-v="1">No</button><button data-v="1.5">Suave</button><button data-v="2">Intenso</button></div></div>
+    <div class="row rectilt"><span>Perspectiva 3D</span><div class="seg small" data-rk="tilt"><button data-v="0">No</button><button data-v="1">Suave</button><button data-v="2">Dinámica</button></div></div>
     <label class="row"><span>Micrófono</span><input type="checkbox" class="switch" data-rk="mic"></label>
     <label class="row"><span>Cámara</span><input type="checkbox" class="switch" data-rk="cam"></label>
     <label class="row" title="Muestra en el video lo que escribes y los atajos. En contraseñas solo se ve •"><span>Teclas en pantalla</span><input type="checkbox" class="switch" data-rk="keys"></label>
@@ -366,6 +404,25 @@
 
 <div id="recframe" hidden><span></span><div id="keyhud" aria-hidden="true"></div></div>
 <div id="cambubble" hidden title="Arrastra para mover · rueda para cambiar el tamaño"><video muted playsinline autoplay></video></div>
+
+<div id="batchmodal" hidden>
+  <div class="bm-card">
+    <div class="bm-head">
+      <div><div class="bm-title">Grabar lote multi-versión</div><div class="bm-sub"></div></div>
+      <button class="ib sm" data-a="close" title="Cerrar"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="bm-body">
+      <div class="bm-grp"><div class="sec-title">Dispositivos</div><div class="bm-chips" data-g="dev"></div></div>
+      <div class="bm-grp"><div class="sec-title">Tema</div><div class="bm-chips" data-g="theme"></div></div>
+      <div class="bm-grp"><div class="sec-title">Idioma</div><div class="bm-chips" data-g="lang"></div></div>
+    </div>
+    <div class="bm-foot">
+      <span class="bm-info"></span>
+      <button class="rd-btn" data-a="close">Cancelar</button>
+      <button class="rd-btn primary" data-a="go">Iniciar lote</button>
+    </div>
+  </div>
+</div>
 
 <div id="recdone" hidden>
   <div class="rd-preview" title="Arrastra el video a Finder o a otra app"><video playsinline preload="auto" draggable="true"></video></div>
