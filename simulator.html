@@ -29,6 +29,7 @@
     <symbol id="i-share" viewBox="0 0 20 20"><path d="M7 7.5H5.8c-.7 0-1.3.6-1.3 1.3v6.4c0 .7.6 1.3 1.3 1.3h8.4c.7 0 1.3-.6 1.3-1.3V8.8c0-.7-.6-1.3-1.3-1.3H13M10 12V2.8M7.2 5.4 10 2.6l2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-scissors" viewBox="0 0 20 20"><circle cx="5.5" cy="6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="5.5" cy="14" r="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.6 7.2 16.5 14M7.6 12.8 16.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
     <symbol id="i-ff" viewBox="0 0 20 20"><path d="M3 5.6v8.8c0 .5.6.8 1 .5l5.8-4.4a.6.6 0 0 0 0-1L4 5.1c-.4-.3-1 0-1 .5zM10.4 5.6v8.8c0 .5.6.8 1 .5l5.8-4.4a.6.6 0 0 0 0-1l-5.8-4.4c-.4-.3-1 0-1 .5z" fill="currentColor"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 20 20"><path d="M14.5 4.2 17 6.5l-2.5 2.3M5.5 15.8 3 13.5l2.5-2.3M16.6 6.5H7.2A3.2 3.2 0 0 0 4 9.7v.3M3.4 13.5h9.4a3.2 3.2 0 0 0 3.2-3.2V10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-x" viewBox="0 0 20 20"><path d="m6 6 8 8M14 6l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 20 20"><path d="M6 3.8h8a.8.8 0 0 1 .8.8v11.6L10 13l-4.8 3.2V4.6a.8.8 0 0 1 .8-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-out" viewBox="0 0 20 20"><path d="M8.5 5H6a1.5 1.5 0 0 0-1.5 1.5v7.5A1.5 1.5 0 0 0 6 15.5h7.5A1.5 1.5 0 0 0 15 14v-2.5M11.5 4.5h4v4M15.5 4.5 9.5 10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -80,6 +81,11 @@
       <button class="rp" id="recmark" title="Marcar momento (M)"><svg><use href="#i-bookmark"/></svg></button>
       <button class="rp" id="recpause" title="Pausar"><svg><use href="#i-pause"/></svg></button>
       <button class="rp" id="recstop" title="Detener y guardar (V)"><svg><use href="#i-stop"/></svg></button>
+    </div>
+    <button class="ib" id="takesbtn" title="Tomas repetibles (T)"><svg><use href="#i-repeat"/></svg></button>
+    <div class="rec-pill take-pill" id="takepill" hidden>
+      <i class="dot"></i><span class="lbl">Toma</span><span class="t">0:00</span>
+      <button class="rp" id="takestop" title="Detener (T)"><svg><use href="#i-stop"/></svg></button>
     </div>
     <button class="ib" id="drawbtn" title="Dibujar sobre la pantalla (A)"><svg><use href="#i-pen"/></svg></button>
     <button class="ib" id="presentbtn" title="Modo presentación (P)"><svg><use href="#i-present"/></svg></button>
@@ -257,6 +263,7 @@
       <div><kbd>S</kbd> Captura</div>
       <div><kbd>V</kbd> Grabar</div>
       <div><kbd>M</kbd> Marcar al grabar</div>
+      <div><kbd>T</kbd> Tomas repetibles</div>
       <div><kbd>A</kbd> Dibujar</div>
       <div><kbd>O</kbd> Capa de diseño</div>
       <div><kbd>P</kbd> Presentación</div>
@@ -291,6 +298,20 @@
 <div class="popover" id="logs" hidden>
   <div class="lg-head"><span class="lg-title"></span><button data-a="copy">Copiar</button><button data-a="clear">Limpiar</button></div>
   <div class="lg-list"></div>
+</div>
+<div class="popover" id="takes" hidden>
+  <div class="tk-empty">
+    <svg class="ov-ico"><use href="#i-repeat"/></svg>
+    <p><b>Repite una demo exacta</b>Graba tus toques, scroll y escritura una vez y reprodúcelos en cualquier dispositivo, tema o idioma.</p>
+    <button class="rec-go" data-a="new"><i></i>Grabar nueva toma</button>
+  </div>
+  <div class="tk-body" hidden>
+    <div class="tk-head"><span class="sec-title">Tomas</span><button class="tk-new" data-a="new"><i></i>Grabar toma</button></div>
+    <div class="tk-list"></div>
+    <div class="sec tk-foot">
+      <label class="row"><span>Volver a la URL inicial</span><input type="checkbox" class="switch" data-a="reset" checked></label>
+    </div>
+  </div>
 </div>
 <div id="toast" role="status"></div>
 <div id="drawbar" hidden>

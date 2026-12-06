@@ -483,10 +483,17 @@
   }, true);
 
   const secret = (el) => el?.tagName === 'INPUT' && el.type === 'password';
+  let takeRec = false, takePlaying = false;
   const pressKey = (k) => {
     const el = deepActive();
     if (!editable(el)) return;
     if (ptrOn) send({ t: 'kd', kind: k === '\b' || k === '\n' ? 'special' : 'char', k: k === '\b' ? '⌫' : k === '\n' ? '⏎' : secret(el) ? '•' : k });
+    if (takeRec && !takePlaying) {
+      const sel = selectorOf(el);
+      if (k === '\b') send({ t: 'take-ev', ev: { k: 'key', sel, key: 'Backspace' } });
+      else if (k === '\n') send({ t: 'take-ev', ev: { k: 'key', sel, key: 'Enter' } });
+      else send({ t: 'take-ev', ev: { k: 'char', sel, ch: k } });
+    }
     if (k === '\b') { document.execCommand('delete'); return; }
     if (k === '\n') {
       if (el.tagName === 'TEXTAREA' || el.isContentEditable) { document.execCommand('insertLineBreak') || document.execCommand('insertText', false, '\n'); return; }
@@ -606,7 +613,7 @@
   }
 
   /* ---------- comunicación con el simulador ---------- */
-  const nav = () => { send({ t: 'nav', url: location.href, title: document.title }); queueTheme(); };
+  const nav = () => { send({ t: 'nav', url: location.href, title: document.title, ready: document.readyState !== 'loading' }); queueTheme(); };
   nav();
   document.addEventListener('DOMContentLoaded', () => {
     nav();
@@ -658,6 +665,17 @@
     if (now - actT > 200) { actT = now; send({ t: 'act' }); }
   }, { capture: true, passive: true });
   addEventListener('keydown', (e) => {
+    if (takeRec && !takePlaying && e.isTrusted && !e.isComposing && !MODS.has(e.key)) {
+      const el = deepActive();
+      if (editable(el)) {
+        const sel = selectorOf(el);
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') send({ t: 'take-ev', ev: { k: 'selall', sel } });
+        else if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+          if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape') send({ t: 'take-ev', ev: { k: 'key', sel, key: e.key } });
+          else if ([...e.key].length === 1) send({ t: 'take-ev', ev: { k: 'char', sel, ch: e.key } });
+        }
+      }
+    }
     if (!ptrOn || !e.isTrusted || e.isComposing || MODS.has(e.key)) return;
     if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'm' && !editable(deepActive())) {
       send({ t: 'mark' });
@@ -698,6 +716,253 @@
   const reportScroll = () => { syRaf = 0; send({ t: 'sy', x: scrollX, y: scrollY }); };
   addEventListener('scroll', () => { if (sy && !syRaf) syRaf = requestAnimationFrame(reportScroll); }, { passive: true });
 
+  /* ---------- tomas repetibles: captura y reproducción de acciones ---------- */
+  const INTERACTIVE = 'button,a,input,textarea,select,label,[role="button"],[role="link"],[role="tab"],[contenteditable=""],[contenteditable="true"]';
+  const AUTO_ID = /^(:r\d+:|react-|radix-|headlessui-|\d+$)/;
+  const uniqueSel = (s) => { try { return document.querySelectorAll(s).length === 1; } catch { return false; } };
+  const pickInteractive = (node) => {
+    let el = node?.nodeType === 1 ? node : node?.parentElement;
+    if (!el) return null;
+    if (el.matches?.(INTERACTIVE)) return el;
+    let cur = el.parentElement;
+    for (let i = 0; i < 4 && cur; i++, cur = cur.parentElement) {
+      if (cur.matches?.(INTERACTIVE)) return cur;
+    }
+    return el;
+  };
+  const selectorOf = (el) => {
+    if (!el || el.nodeType !== 1) return '';
+    const tag = el.tagName.toLowerCase();
+    if (el.id && !AUTO_ID.test(el.id)) {
+      const s = '#' + CSS.escape(el.id);
+      if (uniqueSel(s)) return s;
+    }
+    for (const attr of ['data-testid', 'name']) {
+      const v = el.getAttribute(attr);
+      if (v) {
+        const s = `${tag}[${attr}="${CSS.escape(v)}"]`;
+        if (uniqueSel(s)) return s;
+      }
+    }
+    const parts = [];
+    for (let cur = el; cur && cur.nodeType === 1 && cur !== document.documentElement; cur = cur.parentElement) {
+      const t = cur.tagName.toLowerCase();
+      if (cur.id && !AUTO_ID.test(cur.id)) {
+        const s = '#' + CSS.escape(cur.id);
+        if (uniqueSel(s)) { parts.unshift(s); break; }
+      }
+      let idx = 1, same = 0;
+      if (cur.parentElement) {
+        for (const ch of cur.parentElement.children) {
+          if (ch.tagName === cur.tagName) { same++; if (ch === cur) idx = same; }
+        }
+      }
+      parts.unshift(same > 1 ? `${t}:nth-of-type(${idx})` : t);
+      const cand = parts.join('>');
+      if (uniqueSel(cand)) return cand;
+    }
+    return parts.join('>');
+  };
+
+  let lastLabelT = 0;
+  document.addEventListener('click', (e) => {
+    if (!takeRec || takePlaying || !e.isTrusted) return;
+    const now = performance.now();
+    // un clic en <label> dispara un segundo clic sintético en su <input>
+    if (e.target?.tagName === 'INPUT' && now - lastLabelT < 50) return;
+    const el = pickInteractive(e.target);
+    if (!el) return;
+    if (el.tagName === 'LABEL') lastLabelT = now;
+    const r = el.getBoundingClientRect();
+    const ox = r.width > 0 ? +Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)).toFixed(3) : 0.5;
+    const oy = r.height > 0 ? +Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)).toFixed(3) : 0.5;
+    const rx = +(e.clientX / Math.max(1, innerWidth)).toFixed(4);
+    const ry = +(e.clientY / Math.max(1, innerHeight)).toFixed(4);
+    send({ t: 'take-ev', ev: { k: 'tap', sel: selectorOf(el), ox, oy, rx, ry } });
+  }, { capture: true, passive: true });
+
+  document.addEventListener('change', (e) => {
+    if (!takeRec || takePlaying) return;
+    if (e.target?.tagName === 'SELECT') {
+      send({ t: 'take-ev', ev: { k: 'select', sel: selectorOf(e.target), val: e.target.value, idx: e.target.selectedIndex } });
+    }
+  }, { capture: true, passive: true });
+
+  document.addEventListener('input', (e) => {
+    if (!takeRec || takePlaying) return;
+    if ((e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText') && editable(e.target)) {
+      send({ t: 'take-ev', ev: { k: 'setval', sel: selectorOf(e.target), val: e.target.value ?? e.target.textContent } });
+    }
+  }, { capture: true, passive: true });
+
+  let scLast = 0, scEnd = 0;
+  const emitScroll = (target) => {
+    const isRoot = target === document || target === document.documentElement || target === document.body;
+    const node = isRoot ? root() : target;
+    if (!node) return;
+    const maxY = Math.max(0, node.scrollHeight - (isRoot ? innerHeight : node.clientHeight));
+    const maxX = Math.max(0, node.scrollWidth - (isRoot ? innerWidth : node.clientWidth));
+    send({
+      t: 'take-ev',
+      ev: {
+        k: 'scroll',
+        sel: isRoot ? null : selectorOf(node),
+        x: Math.round(node.scrollLeft),
+        y: Math.round(node.scrollTop),
+        rx: maxX > 0 ? +(node.scrollLeft / maxX).toFixed(4) : 0,
+        ry: maxY > 0 ? +(node.scrollTop / maxY).toFixed(4) : 0,
+      },
+    });
+  };
+  addEventListener('scroll', (e) => {
+    if (!takeRec || takePlaying) return;
+    const target = e.target;
+    const now = performance.now();
+    clearTimeout(scEnd);
+    if (now - scLast >= 35) { scLast = now; emitScroll(target); }
+    scEnd = setTimeout(() => { if (takeRec && !takePlaying) emitScroll(target); }, 75);
+  }, { capture: true, passive: true });
+
+  const findTarget = (st) => {
+    if (st.sel) { try { const el = document.querySelector(st.sel); if (el) return el; } catch {} }
+    if (st.rx != null && st.ry != null) return document.elementFromPoint(st.rx * innerWidth, st.ry * innerHeight);
+    return null;
+  };
+  const pointOf = (el, st) => {
+    if (el) {
+      let r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth)) {
+        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        r = el.getBoundingClientRect();
+      }
+      if (r.width > 0 && r.height > 0) {
+        const ox = Math.min(0.85, Math.max(0.15, st.ox ?? 0.5));
+        const oy = Math.min(0.85, Math.max(0.15, st.oy ?? 0.5));
+        return { x: r.left + r.width * ox, y: r.top + r.height * oy };
+      }
+    }
+    return { x: (st.rx ?? 0.5) * innerWidth, y: (st.ry ?? 0.5) * innerHeight };
+  };
+  const setNativeVal = (el, val) => {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : el.tagName === 'INPUT' ? HTMLInputElement.prototype : null;
+    const set = proto && Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (set) set.call(el, val);
+    else if (el.isContentEditable) el.textContent = val;
+    else el.value = val;
+  };
+  const runTakeHover = (st) => {
+    takePlaying = true;
+    const el = findTarget(st);
+    const { x, y } = pointOf(el, st);
+    send({ t: 'ptr', x, y, d: false });
+  };
+  const safeFocus = (el) => {
+    if (!el?.focus || !document.hasFocus()) return;
+    try { el.focus({ preventScroll: true }); } catch {}
+  };
+  const runTakeStep = (st) => {
+    takePlaying = true;
+    if (st.k === 'tap') {
+      const el = findTarget(st);
+      const { x, y } = pointOf(el, st);
+      send({ t: 'ptr', x, y, d: true });
+      const tgt = el || document.elementFromPoint(x, y);
+      const common = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0 };
+      if (tgt) {
+        try { tgt.dispatchEvent(new PointerEvent('pointerdown', { ...common, pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 1 })); } catch {}
+        try { tgt.dispatchEvent(new MouseEvent('mousedown', { ...common, buttons: 1 })); } catch {}
+      }
+      setTimeout(() => {
+        send({ t: 'ptr', x, y, d: false });
+        if (!tgt) return;
+        try { tgt.dispatchEvent(new PointerEvent('pointerup', { ...common, pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 0 })); } catch {}
+        try { tgt.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 })); } catch {}
+        safeFocus(tgt);
+        if (typeof tgt.click === 'function') tgt.click();
+        else tgt.dispatchEvent(new MouseEvent('click', common));
+      }, 95);
+    } else if (st.k === 'char') {
+      const el = findTarget(st) || deepActive();
+      if (!editable(el)) return;
+      if (deepActive() !== el) safeFocus(el);
+      send({ t: 'kd', kind: 'char', k: secret(el) ? '•' : st.ch });
+      const init = { key: st.ch, bubbles: true, cancelable: true, composed: true };
+      el.dispatchEvent(new KeyboardEvent('keydown', init));
+      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+        const s0 = el.selectionStart ?? el.value.length;
+        const s1 = el.selectionEnd ?? el.value.length;
+        setNativeVal(el, el.value.slice(0, s0) + st.ch + el.value.slice(s1));
+        try { el.setSelectionRange(s0 + st.ch.length, s0 + st.ch.length); } catch {}
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, data: st.ch, inputType: 'insertText' }));
+      } else if (!document.execCommand('insertText', false, st.ch)) {
+        el.textContent = (el.textContent || '') + st.ch;
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, data: st.ch, inputType: 'insertText' }));
+      }
+      el.dispatchEvent(new KeyboardEvent('keyup', init));
+    } else if (st.k === 'key') {
+      const el = findTarget(st) || deepActive();
+      if (!el) return;
+      if (deepActive() !== el) safeFocus(el);
+      send({ t: 'kd', kind: 'special', k: SPECIAL[st.key] || st.key });
+      const init = { key: st.key, code: st.key, bubbles: true, cancelable: true, composed: true };
+      const go = el.dispatchEvent(new KeyboardEvent('keydown', init));
+      if (st.key === 'Backspace' && editable(el)) {
+        if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+          const s0 = el.selectionStart ?? el.value.length;
+          const s1 = el.selectionEnd ?? el.value.length;
+          if (s1 > s0) { setNativeVal(el, el.value.slice(0, s0) + el.value.slice(s1)); try { el.setSelectionRange(s0, s0); } catch {} }
+          else if (s0 > 0) { setNativeVal(el, el.value.slice(0, s0 - 1) + el.value.slice(s0)); try { el.setSelectionRange(s0 - 1, s0 - 1); } catch {} }
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+        } else if (!document.execCommand('delete')) {
+          el.textContent = (el.textContent || '').slice(0, -1);
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+        }
+      } else if (st.key === 'Enter' && go && editable(el)) {
+        if (el.tagName === 'TEXTAREA') {
+          const s0 = el.selectionStart ?? el.value.length;
+          const s1 = el.selectionEnd ?? el.value.length;
+          setNativeVal(el, el.value.slice(0, s0) + '\n' + el.value.slice(s1));
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertLineBreak' }));
+        } else if (el.isContentEditable) {
+          document.execCommand('insertLineBreak') || document.execCommand('insertText', false, '\n');
+        } else if (el.form) {
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+          try { el.form.requestSubmit(); } catch {}
+        }
+      }
+      el.dispatchEvent(new KeyboardEvent('keyup', init));
+    } else if (st.k === 'selall') {
+      const el = findTarget(st) || deepActive();
+      if (el?.select) el.select();
+      send({ t: 'kd', kind: 'combo', k: '⌘A' });
+    } else if (st.k === 'setval') {
+      const el = findTarget(st);
+      if (!editable(el)) return;
+      safeFocus(el);
+      setNativeVal(el, st.val ?? '');
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      send({ t: 'act' });
+    } else if (st.k === 'select') {
+      const el = findTarget(st);
+      if (!el || el.tagName !== 'SELECT') return;
+      el.value = st.val;
+      if (el.value !== st.val && st.idx != null) el.selectedIndex = st.idx;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      send({ t: 'act' });
+    } else if (st.k === 'scroll') {
+      const node = st.sel ? document.querySelector(st.sel) : root();
+      if (!node) return;
+      const maxY = Math.max(0, node.scrollHeight - (st.sel ? node.clientHeight : innerHeight));
+      const maxX = Math.max(0, node.scrollWidth - (st.sel ? node.clientWidth : innerWidth));
+      const ty = maxY > 0 ? Math.round(st.ry * maxY) : st.y;
+      const tx = maxX > 0 ? Math.round(st.rx * maxX) : st.x;
+      node.scrollTo({ left: tx, top: ty, behavior: 'instant' });
+      send({ t: 'act' });
+    }
+  };
+
   addEventListener('message', (e) => {
     if (e.source !== parent || e.origin !== parentOrigin) return;
     const m = e.data;
@@ -708,6 +973,10 @@
     else if (m.t === 'sy') { sy = !!m.on; if (sy) reportScroll(); }
     else if (m.t === 'env' && m.env) applyEnv(m.env);
     else if (m.t === 'vision') applyVision(m.v);
+    else if (m.t === 'take-rec') { takeRec = !!m.on; if (!takeRec) clearTimeout(scEnd); }
+    else if (m.t === 'take-hover') runTakeHover(m.step);
+    else if (m.t === 'take-run') runTakeStep(m.step);
+    else if (m.t === 'take-end') { takePlaying = false; send({ t: 'ptr', out: true }); }
     else if (m.t === 'scroll' && c.syncScroll) {
       const r = root();
       const x = Math.round(m.x * Math.max(0, r.scrollWidth - innerWidth));

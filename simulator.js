@@ -7,6 +7,7 @@ import { initAnnotate, setDrawing, toggleDrawing, isDrawing, rehost, undo as und
 import { BG_PRESETS, presetCss, getBgImage, setBgImage, renderBackground } from './recbg.js';
 import { parseFmp4, writeMp4, originOf, durationOf, videoTrackOf, decoderConfig, videoSamples } from './mp4.js';
 import { SPEED, detectIdle, segmentsOf, outDuration, needsRender, cutAround, addCut } from './timeline.js';
+import { initTakes, toggleTakes, onTakeEvent, takeFrameReady, isTakeRecording, isTakePlaying, stopTakeRec, stopTakePlay } from './takes.js';
 
 const ext = typeof chrome !== 'undefined' && !!chrome.runtime?.id;
 const MAJOR = chromeMajor();
@@ -799,7 +800,7 @@ addEventListener('message', (e) => {
   const p = panes.find((x) => x.iframe && x.iframe.contentWindow === e.source);
   if (!p) return;
   switch (m.t) {
-    case 'nav': onNav(p, m); overlayFrameReady(p); break;
+    case 'nav': onNav(p, m); overlayFrameReady(p); takeFrameReady(p, m.url, m.ready); break;
     case 'focus': setActive(p); break;
     case 'theme': applyTheme(p, m.color, m.meta); break;
     case 'ptr':
@@ -811,6 +812,7 @@ addEventListener('message', (e) => {
     case 'log': addLog(p, m); break;
     case 'act': logAct(); break;
     case 'mark': addRecMark(); break;
+    case 'take-ev': onTakeEvent(p, m.ev); break;
     case 'kd': logAct(); if (rec?.worker && rec.opts.keys && (rec.spec.kind === 'all' || p === rec.spec.pane)) keyHud.push(m.kind, m.k); break;
     case 'sy': overlayScroll(p, m); break;
     case 'scroll':
@@ -968,7 +970,7 @@ async function shootAll(copy = false) {
 /* ---------- grabación de video ---------- */
 
 let rec = null;
-const touchesVisible = () => !!rec || document.body.classList.contains('present');
+const touchesVisible = () => !!rec || document.body.classList.contains('present') || isTakePlaying();
 
 function setPointerTracking() {
   const on = touchesVisible();
@@ -1089,11 +1091,12 @@ function recTarget(spec) {
 // Un solo inicio a la vez: mientras el selector de captura está abierto, otro clic o la V no abren otro
 let recStarting = false;
 async function startRecording(spec) {
-  if (rec || recStarting) return;
+  if (rec || recStarting) { spec.onCancelled?.(); return; }
   recStarting = true;
   try { await beginRecording(spec); }
   catch (err) {
     cleanupRecording();
+    spec.onCancelled?.();
     toast('No se pudo grabar: ' + (err?.message || err));
   } finally { recStarting = false; }
 }
@@ -1120,6 +1123,7 @@ async function beginRecording(spec) {
     });
   } catch (err) {
     unbare();
+    spec.onCancelled?.();
     toast(err?.name === 'NotAllowedError' ? 'Grabación cancelada' : 'No se pudo grabar: ' + (err?.message || err));
     return;
   }
@@ -1142,6 +1146,7 @@ async function beginRecording(spec) {
     unbare();
     stream.getTracks().forEach((t) => t.stop());
     media?.getTracks().forEach((t) => t.stop());
+    spec.onCancelled?.();
     toast('Grabación cancelada');
     return;
   }
@@ -1211,7 +1216,7 @@ async function beginRecording(spec) {
   updateRecUi();
 
   const go = await countdown(target);
-  if (!rec || !go || rec.stopRequested || track.readyState === 'ended') { cleanupRecording(); toast('Grabación cancelada'); return; }
+  if (!rec || !go || rec.stopRequested || track.readyState === 'ended') { cleanupRecording(); spec.onCancelled?.(); toast('Grabación cancelada'); return; }
 
   // con lienzo de tamaño fijo, avc1 (el más compatible); sin compositor, avc3 tolera cambios de tamaño
   const types = canCompose
@@ -1232,6 +1237,7 @@ async function beginRecording(spec) {
   rec.t0 = performance.now();
   rec.timer = setInterval(updateRecUi, 250);
   updateRecUi();
+  spec.onStarted?.();
 }
 
 // Audio de la página + micrófono en una sola pista
@@ -1483,6 +1489,7 @@ function cleanupRecording() {
   document.body.classList.remove('rec-all');
   const pane = rec.spec.pane;
   rec = null;
+  if (isTakePlaying()) stopTakePlay();
   rehost();
   for (const p of panes) p.ptrDown = false;
   if (bare && pane.el.isConnected) render(pane);
@@ -2405,6 +2412,8 @@ addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (rec && !rec.mr) { stopRecording(); return; }
+    if (isTakeRecording()) { stopTakeRec(); return; }
+    if (isTakePlaying()) { stopTakePlay(); return; }
     if ([...$$('.popover')].some((x) => !x.hidden)) closePopovers();
     else if (document.body.classList.contains('present')) togglePresent();
     return;
@@ -2418,6 +2427,7 @@ addEventListener('keydown', (e) => {
     case 's': shoot(p, true, false); break;
     case 'v': if (rec) stopRecording(); else recMenu($('#recbtn')); break;
     case 'm': if (rec?.mr) addRecMark(); break;
+    case 't': toggleTakes(); break;
     case 'p': togglePresent(); break;
     case 'a': toggleDrawing(); break;
     case 'o': if (!toggleOverlay(p)) toast('Este dispositivo no tiene capa de diseño'); break;
@@ -2448,6 +2458,25 @@ new ResizeObserver(relayout).observe(stage);
   initAnnotate({ hostFor: () => rec?.target || panesEl, onActivity: () => logAct(), onChange: (on) => $('#drawbtn').classList.toggle('on', on) });
   $('#drawbtn').addEventListener('click', toggleDrawing);
   initOverlay({ panes: () => panes, frameOf: (p) => p.iframe?.contentWindow, modeFull: () => S.mode === 'full' });
+  initTakes({
+    activePane: () => active || panes[0],
+    deviceName: (p) => deviceOf(p).name,
+    reloadUrl: (p, url) => {
+      p.url = url;
+      p.expectUntil = Date.now() + 4000;
+      p.el.classList.add('has-url');
+      setHost(p, url);
+      startProgress(p);
+      if (p.iframe.src === url) { p.iframe.src = 'about:blank'; requestAnimationFrame(() => { p.iframe.src = url; }); }
+      else p.iframe.src = url;
+    },
+    onPlayChange: () => setPointerTracking(),
+    startVideoRec: (pane, hooks) => {
+      const o = recOpts();
+      startRecording({ kind: o.kind === 'all' && panes.length < 2 ? 'device' : o.kind, pane, opts: o, ...hooks });
+    },
+    stopVideoRec: () => stopRecording(),
+  });
   reflectSettings();
   renderRecent();
   urlInput.value = S.url;
