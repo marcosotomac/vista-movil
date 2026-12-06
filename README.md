@@ -145,6 +145,8 @@ Graba el dispositivo, solo la pantalla o todos los paneles. El video sale compue
 
 El panel **Estilo** (`E`) recompone el video desde la captura cruda: cambia fondo, formato, márgenes, esquinas, sombra, zoom automático (bloques editables en la línea de tiempo), 3D, cursor y cámara sin volver a grabar, y elige la resolución de salida hasta 4K. `compose-worker.js` usa el mismo compositor que la grabación en vivo.
 
+El audio sale con volumen normalizado (−16 LUFS, picos bajo −1 dBFS, medido según BS.1770), sin desfase con el video.
+
 Sin cambios, el MP4 se re-empaqueta al instante sin recodificar. Con cortes, aceleración o zoom, `render-worker.js` lo recodifica con WebCodecs.
 
 ---
