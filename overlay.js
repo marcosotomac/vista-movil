@@ -8,7 +8,7 @@ const idb = idbStore('vm-overlays'); // una imagen por dispositivo
 let ctx = null;  // { panes, frameOf(p), modeFull() }
 let current = null; // dispositivo con el popover abierto
 
-const DEFAULT = { opacity: 0.5, blend: 'normal', follow: true, align: 'page', visible: true };
+const DEFAULT = { opacity: 0.5, blend: 'normal', follow: true, align: 'page', visible: true, split: 0.5 };
 
 export function initOverlay(c) {
   ctx = c;
@@ -42,7 +42,48 @@ export function attachOverlay(p, node, index) {
   p.ovlBtn = $('.ovl', node);
   p.ovlLayer = el('div', { className: 'ovl-layer' }, el('img', { alt: '', draggable: false }));
   p.ovlLayer.hidden = true;
-  p.screen.append(p.ovlLayer);
+  p.ovlSplit = el('div', { className: 'ovl-split', title: 'Arrastra o usa ← → para comparar Antes / Después' }, el('i', { textContent: '‹›' }));
+  p.ovlSplit.tabIndex = 0;
+  p.ovlSplit.setAttribute('role', 'slider');
+  p.ovlSplit.setAttribute('aria-label', 'Divisor Antes y Después');
+  p.ovlSplit.setAttribute('aria-valuemin', '2');
+  p.ovlSplit.setAttribute('aria-valuemax', '98');
+  p.ovlSplit.hidden = true;
+  p.screen.append(p.ovlLayer, p.ovlSplit);
+  p.ovlSplit.addEventListener('keydown', (e) => {
+    if (!p.ovl || p.ovl.blend !== 'curtain') return;
+    const step = e.shiftKey ? 0.01 : 0.05;
+    let next = null;
+    if (e.key === 'ArrowLeft') next = (p.ovl.split ?? 0.5) - step;
+    else if (e.key === 'ArrowRight') next = (p.ovl.split ?? 0.5) + step;
+    else if (e.key === 'Home') next = 0.02;
+    else if (e.key === 'End') next = 0.98;
+    if (next == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    p.ovl.split = Math.min(0.98, Math.max(0.02, next));
+    place(p);
+    persist(p);
+  });
+  p.ovlSplit.addEventListener('pointerdown', (e) => {
+    if (!p.ovl || p.ovl.blend !== 'curtain' || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    p.ovlSplit.setPointerCapture(e.pointerId);
+    p.ovlSplit.classList.add('drag');
+    const move = (ev) => {
+      const r = p.ovlLayer.getBoundingClientRect();
+      p.ovl.split = Math.min(0.98, Math.max(0.02, (ev.clientX - r.left) / Math.max(1, r.width)));
+      place(p);
+    };
+    const up = () => {
+      p.ovlSplit.classList.remove('drag');
+      p.ovlSplit.onpointermove = p.ovlSplit.onpointerup = p.ovlSplit.onpointercancel = null;
+      persist(p);
+    };
+    p.ovlSplit.onpointermove = move;
+    p.ovlSplit.onpointerup = p.ovlSplit.onpointercancel = up;
+  });
   p.ovlScroll = { x: 0, y: 0 };
   p.ovlBtn.addEventListener('click', () => { current = p; renderPanel(); openPopover($('#overlay'), p.ovlBtn); });
   // recupera la capa guardada para este dispositivo
@@ -82,6 +123,7 @@ function removeOverlay(p) {
   URL.revokeObjectURL(p.ovl.url);
   p.ovl = null;
   p.ovlLayer.hidden = true;
+  if (p.ovlSplit) p.ovlSplit.hidden = true;
   $('img', p.ovlLayer).removeAttribute('src');
   p.ovlBtn.classList.remove('has');
   trackScroll(p);
@@ -120,8 +162,8 @@ async function show(p, blob, opts) {
 
 function persist(p) {
   if (!p.ovl) return;
-  const { blob, opacity, blend, follow, align, visible, name } = p.ovl;
-  idb('readwrite', (s) => s.put({ blob, opacity, blend, follow, align, visible, name }, p.ovlKey)).catch(() => {});
+  const { blob, opacity, blend, follow, align, visible, name, split } = p.ovl;
+  idb('readwrite', (s) => s.put({ blob, opacity, blend, follow, align, visible, name, split }, p.ovlKey)).catch(() => {});
 }
 
 function trackScroll(p) {
@@ -133,9 +175,11 @@ function apply(p) {
   const o = p.ovl;
   const layer = p.ovlLayer;
   layer.hidden = !o || !o.visible;
+  const curtain = !!(o && o.visible && o.blend === 'curtain');
+  if (p.ovlSplit) p.ovlSplit.hidden = !curtain;
   if (!o) return;
-  layer.style.opacity = o.blend === 'difference' ? 1 : o.opacity;
-  layer.style.mixBlendMode = o.blend;
+  layer.style.opacity = o.blend === 'difference' || o.blend === 'curtain' ? 1 : o.opacity;
+  layer.style.mixBlendMode = o.blend === 'difference' ? 'difference' : 'normal';
   // Página: sobre el contenido, bajo las barras del sistema/navegador. Pantalla: sobre las barras, bajo el teclado y la isla
   layer.style.zIndex = o.align === 'page' ? 2 : 6;
   place(p);
@@ -156,6 +200,17 @@ function place(p) {
   const img = $('img', layer);
   img.style.width = `${o.w * k}px`;
   img.style.transform = `translate3d(${-dx}px, ${-dy}px, 0)`;
+  if (o.blend === 'curtain') {
+    const sp = Math.min(0.98, Math.max(0.02, o.split ?? 0.5));
+    layer.style.clipPath = `inset(0 ${((1 - sp) * 100).toFixed(2)}% 0 0)`;
+    if (p.ovlSplit) {
+      p.ovlSplit.style.height = `${h}px`;
+      p.ovlSplit.style.transform = `translate3d(${(left + w * sp).toFixed(1)}px, ${top}px, 0)`;
+      p.ovlSplit.setAttribute('aria-valuenow', String(Math.round(sp * 100)));
+    }
+  } else {
+    layer.style.clipPath = '';
+  }
 }
 
 // Al cambiar de dispositivo o rotar, la capa se recoloca
@@ -172,8 +227,9 @@ function renderPanel() {
   $('img', box).src = o.url;
   const r = $('[data-o="opacity"]', box);
   r.value = Math.round(o.opacity * 100);
-  r.disabled = o.blend === 'difference';
-  $('output', box).textContent = o.blend === 'difference' ? '—' : `${r.value} %`;
+  const noOp = o.blend === 'difference' || o.blend === 'curtain';
+  r.disabled = noOp;
+  $('output', box).textContent = noOp ? '—' : `${r.value} %`;
   for (const seg of box.querySelectorAll('.seg[data-o]')) for (const b of seg.children) b.classList.toggle('on', b.dataset.v === String(o[seg.dataset.o]));
   $('[data-o="follow"]', box).checked = o.follow;
   $('[data-a="toggle"]', box).textContent = o.visible ? 'Ocultar' : 'Mostrar';

@@ -7,6 +7,8 @@ const RATIOS = { auto: null, '16:9': [16, 9], '4:5': [4, 5], '1:1': [1, 1] };
 
 let open = false;
 let srcBmp = null;
+let cmpBmp = null;
+let cmpSeq = 0;
 let srcName = 'captura.png';
 let bgCache = null; // { key, bmp }
 let bgThumb = null;
@@ -19,9 +21,11 @@ let state = {
   shadow: true,
   tool: 'pin',
   color: '#ff3b30',
+  split: 0.5,
   items: [], // { k: 'pin'|'arrow'|'rect'|'blur', x0, y0, x1, y1, color, n } (coords normalizadas 0..1 sobre la imagen)
 };
 let drag = null;
+let draggingSplit = false;
 let lastImgRect = { x: 0, y: 0, w: 1, h: 1, cw: 1, ch: 1 };
 
 export const isShotStudioOpen = () => open;
@@ -37,8 +41,35 @@ export function refreshShotBg() {
 export function initShotStudio() {
   const modal = $('#shotstudio');
   const cv = $('#shotcanvas');
+  const cmpFile = $('#shotcmpfile');
 
   refreshShotBg();
+
+  cmpFile?.addEventListener('change', async () => {
+    const f = cmpFile.files[0];
+    cmpFile.value = '';
+    if (!f || !open) return;
+    const seq = ++cmpSeq;
+    try {
+      const bmp = await createImageBitmap(f);
+      if (!open || seq !== cmpSeq) { bmp.close(); return; }
+      cmpBmp?.close();
+      cmpBmp = bmp;
+      state.split = 0.5;
+      reflectUi();
+      redraw();
+      toast('Comparación Antes / Después activa · arrastra o usa ← →');
+    } catch {
+      if (open && seq === cmpSeq) toast('No se pudo abrir la imagen de comparación');
+    }
+  });
+
+  modal.addEventListener('keydown', (e) => {
+    if (!open || !cmpBmp || e.target.closest('input, select, textarea')) return;
+    const step = e.shiftKey ? 0.01 : 0.04;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); state.split = Math.max(0.04, state.split - step); redraw(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); state.split = Math.min(0.96, state.split + step); redraw(); }
+  });
 
   modal.addEventListener('click', (e) => {
     if (e.target === modal) { closeShotStudio(); return; }
@@ -50,6 +81,12 @@ export function initShotStudio() {
     if (a === 'save') { exportShot(false); return; }
     if (a === 'undo') { undoShotAnn(); return; }
     if (a === 'clear') { state.items = []; redraw(); reflectUi(); return; }
+    if (a === 'compare') {
+      cmpSeq++;
+      if (cmpBmp) { cmpBmp.close(); cmpBmp = null; reflectUi(); redraw(); }
+      else cmpFile?.click();
+      return;
+    }
     if (b.dataset.sbg) {
       if (b.dataset.sbg === 'image' && !bgThumb) { toast('Elige primero una imagen en el panel de grabación'); return; }
       state.bg = b.dataset.sbg;
@@ -90,8 +127,17 @@ export function initShotStudio() {
   };
 
   cv.addEventListener('pointerdown', (e) => {
-    if (!open || state.tool === 'none' || e.button !== 0) return;
+    if (!open || e.button !== 0) return;
     const p = toNorm(e);
+    if (cmpBmp && p.y >= -0.02 && p.y <= 1.02 && Math.abs(p.x - state.split) < 0.08) {
+      e.preventDefault();
+      cv.setPointerCapture(e.pointerId);
+      draggingSplit = true;
+      state.split = Math.min(0.96, Math.max(0.04, p.x));
+      redraw();
+      return;
+    }
+    if (state.tool === 'none') return;
     if (state.tool === 'blur' && (p.x < -0.05 || p.x > 1.05 || p.y < -0.05 || p.y > 1.05)) return;
     e.preventDefault();
     cv.setPointerCapture(e.pointerId);
@@ -107,13 +153,22 @@ export function initShotStudio() {
   });
 
   cv.addEventListener('pointermove', (e) => {
-    if (!drag) return;
     const p = toNorm(e);
+    if (draggingSplit) {
+      state.split = Math.min(0.96, Math.max(0.04, p.x));
+      redraw();
+      return;
+    }
+    if (!drag) {
+      cv.style.cursor = cmpBmp && p.y >= 0 && p.y <= 1 && Math.abs(p.x - state.split) < 0.08 ? 'ew-resize' : '';
+      return;
+    }
     drag.x1 = p.x; drag.y1 = p.y;
     redraw();
   });
 
   const endDrag = () => {
+    if (draggingSplit) { draggingSplit = false; return; }
     if (!drag) return;
     const d = drag;
     drag = null;
@@ -133,8 +188,11 @@ function invalidateBg() {
 }
 
 export function openShotStudio({ bmp, name = 'captura.png', hasFrame = true, isFullPage = false }) {
+  cmpSeq++;
   srcBmp?.close();
   srcBmp = bmp;
+  cmpBmp?.close();
+  cmpBmp = null;
   srcName = name;
   state.items = [];
   state.ratio = 'auto';
@@ -142,6 +200,7 @@ export function openShotStudio({ bmp, name = 'captura.png', hasFrame = true, isF
   state.rad = hasFrame ? 0 : 28;
   state.shadow = true;
   state.tool = 'pin';
+  state.split = 0.5;
   invalidateBg();
   open = true;
   prevFocus = document.activeElement;
@@ -158,10 +217,14 @@ export function openShotStudio({ bmp, name = 'captura.png', hasFrame = true, isF
 export function closeShotStudio() {
   if (!open) return;
   open = false;
+  cmpSeq++;
   drag = null;
+  draggingSplit = false;
   $('#shotstudio').hidden = true;
   srcBmp?.close();
   srcBmp = null;
+  cmpBmp?.close();
+  cmpBmp = null;
   invalidateBg();
   prevFocus?.focus?.();
   prevFocus = null;
@@ -194,6 +257,7 @@ function reflectUi() {
   $('[data-sk="shadow"]', modal).checked = state.shadow;
   $('[data-a="undo"]', modal).disabled = !state.items.length;
   $('[data-a="clear"]', modal).disabled = !state.items.length;
+  $('[data-a="compare"]', modal)?.classList.toggle('on', !!cmpBmp);
   $('#shotcanvas').style.cursor = state.tool === 'none' ? 'default' : 'crosshair';
 }
 
@@ -222,6 +286,7 @@ let renderSeq = 0;
 async function renderTo(cv, { forExport = false } = {}) {
   if (!srcBmp) return false;
   const myBmp = srcBmp;
+  const myCmp = cmpBmp;
   const mySeq = forExport ? renderSeq : ++renderSeq;
   const snap = { ...state, items: state.items.map((x) => ({ ...x })) };
   const L = computeLayout(myBmp.width, myBmp.height, snap);
@@ -250,7 +315,7 @@ async function renderTo(cv, { forExport = false } = {}) {
       }
     }
   }
-  if (!open || srcBmp !== myBmp || (!forExport && mySeq !== renderSeq)) return false;
+  if (!open || srcBmp !== myBmp || cmpBmp !== myCmp || (!forExport && mySeq !== renderSeq)) return false;
 
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const g = cv.getContext('2d');
@@ -281,12 +346,67 @@ async function renderTo(cv, { forExport = false } = {}) {
     g.restore();
   }
 
-  // 3) Imagen recortada con esquinas suaves + censuras internas (blur)
+  // 3) Imagen recortada con esquinas suaves + comparación Antes/Después + censuras internas (blur)
   g.save();
   g.beginPath();
   g.roundRect(rx, ry, rw, rh, rad);
   g.clip();
   g.drawImage(myBmp, rx, ry, rw, rh);
+  if (myCmp) {
+    const sx = rx + rw * snap.split;
+    g.save();
+    g.beginPath();
+    g.rect(rx, ry, rw * snap.split, rh);
+    g.clip();
+    // Cover-fit proporcional de la imagen "Antes" dentro del mismo encuadre
+    const cAr = myCmp.width / Math.max(1, myCmp.height), tAr = rw / Math.max(1, rh);
+    let dw = rw, dh = rh, dx = rx, dy = ry;
+    if (cAr > tAr) { dw = rh * cAr; dx = rx + (rw - dw) / 2; }
+    else { dh = rw / cAr; dy = ry + (rh - dh) / 2; }
+    g.drawImage(myCmp, dx, dy, dw, dh);
+    g.restore();
+
+    // Divisor cristalino + etiquetas Antes / Después
+    const u = Math.max(1, Math.min(rw, rh) / 360);
+    g.save();
+    g.shadowColor = 'rgba(0, 0, 0, .4)';
+    g.shadowBlur = 8 * u;
+    g.fillStyle = 'rgba(255, 255, 255, .96)';
+    g.fillRect(sx - 1.25 * u, ry, 2.5 * u, rh);
+    const kr = 15 * u;
+    g.beginPath();
+    g.arc(sx, ry + rh / 2, kr, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(24, 24, 28, .82)';
+    g.fill();
+    g.lineWidth = 1.6 * u;
+    g.strokeStyle = 'rgba(255, 255, 255, .85)';
+    g.stroke();
+    g.shadowColor = 'transparent';
+    g.fillStyle = '#fff';
+    g.font = `700 ${Math.round(12 * u)}px system-ui, -apple-system, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('‹›', sx, ry + rh / 2 + 0.5 * u);
+
+    const drawPill = (label, alignRight) => {
+      g.font = `600 ${Math.round(11 * u)}px system-ui, -apple-system, sans-serif`;
+      const tw = g.measureText(label).width;
+      const pw = tw + 16 * u, ph = 22 * u, m = 12 * u;
+      const px = alignRight ? rx + rw - m - pw : rx + m;
+      const py = ry + m;
+      g.fillStyle = 'rgba(20, 20, 24, .72)';
+      g.beginPath();
+      g.roundRect(px, py, pw, ph, ph / 2);
+      g.fill();
+      g.fillStyle = '#fff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(label, px + pw / 2, py + ph / 2 + 0.5 * u);
+    };
+    if (snap.split > 0.22) drawPill('Antes', false);
+    if (snap.split < 0.78) drawPill('Después', true);
+    g.restore();
+  }
 
   const all = !forExport && drag ? [...snap.items, drag] : snap.items;
   for (const it of all) {

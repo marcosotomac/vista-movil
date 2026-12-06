@@ -84,6 +84,7 @@ export function setInspectMode(on) {
   inspOn = on;
   if (on) { closePopovers(); ctx.onToolOpen?.(); if (privPick) setPrivPick(false); }
   $('#inspectbtn')?.classList.toggle('on', on);
+  $('#inspectbtn')?.setAttribute('aria-pressed', String(on));
   for (const p of ctx.panes()) {
     const ins = ctx.inspInsets?.(p) || { top: 8, bot: 72 };
     p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'insp', on, top: ins.top, bot: ins.bot }, '*');
@@ -114,6 +115,7 @@ export function setPrivPick(on) {
   const bar = $('#privbar');
   bar.hidden = !on;
   $('#privbtn').classList.toggle('on', on);
+  $('#privbtn').setAttribute('aria-pressed', String(on));
   if (on) placePrivBar();
   for (const p of ctx.panes()) p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'priv-pick', on }, '*');
   reflectPriv();
