@@ -346,6 +346,13 @@ body.present #panes { align-items: center; }
 .device[data-color="cielo"] { --frame: #232c3d; --edge: rgba(255, 255, 255, .14); }
 .device[data-color="estelar"] { --frame: #e9e7e1; --edge: rgba(255, 255, 255, .85); }
 .device.f-desktop { --frame: #111113; --edge: rgba(255, 255, 255, .06); }
+/* iPhone Duo: borde negro alrededor de la pantalla y canto de metal fino del color elegido */
+.device.f-duo, .device.f-duo-open, .fold-fx .stay, .fold-fx .face {
+  --rim: inset 0 0 0 .8px color-mix(in srgb, var(--frame) 60%, #000), inset 0 0 0 1.6px color-mix(in srgb, var(--frame) 62%, #fff),
+    inset 0 0 0 3.4px var(--frame), inset 0 0 0 4.2px color-mix(in srgb, var(--frame) 45%, #000);
+  background: #060607;
+}
+.device.f-duo, .device.f-duo-open { box-shadow: var(--rim), 0 0 0 1px rgba(0, 0, 0, .25), 0 28px 60px -14px rgba(0, 0, 0, .3), 0 6px 16px rgba(0, 0, 0, .08); }
 .device.noframe { background: none; box-shadow: 0 0 0 .5px var(--line), 0 16px 40px -12px rgba(0, 0, 0, .25); border-radius: 0; }
 
 /* botones físicos */
@@ -355,7 +362,24 @@ body.present #panes { align-items: center; }
 .hw.T { display: block; top: -3px; height: 4px; right: var(--p); width: var(--s); border-radius: 2px 2px 0 0; }
 .land .hw.L { left: var(--p); top: auto; bottom: -3px; width: var(--s); height: 4px; border-radius: 0 0 2px 2px; }
 .land .hw.R { right: auto; left: var(--p); top: -3px; width: var(--s); height: 4px; border-radius: 2px 2px 0 0; }
-.land .hw.T { top: var(--p); right: -3px; width: 4px; height: var(--s); border-radius: 0 2px 2px 0; }
+.land .hw.T { top: var(--p); left: -3px; width: 4px; height: var(--s); border-radius: 2px 0 0 2px; }
+/* bisagra del iPhone Duo cerrado: asoma a la izquierda con los cantos de las dos hojas plegadas */
+.hw.H {
+  display: block; left: -11px; top: 9px; bottom: 8px; width: 12px; border-radius: 7px 0 0 7px;
+  background-color: var(--frame);
+  background-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--frame) 62%, #000) 0, var(--frame) 1.5px, color-mix(in srgb, var(--frame) 55%, #fff) 3px,
+    var(--frame) 4.5px, color-mix(in srgb, var(--frame) 50%, #000) 5.5px, color-mix(in srgb, var(--frame) 50%, #000) 6.5px,
+    var(--frame) 7.5px, color-mix(in srgb, var(--frame) 60%, #fff) 9.5px, color-mix(in srgb, var(--frame) 80%, #000) 12px);
+  box-shadow: inset 0 1px 0 var(--edge), inset 0 -1px 0 rgba(0, 0, 0, .25);
+}
+.land .hw.H {
+  left: 9px; right: 8px; top: auto; bottom: -11px; width: auto; height: 12px; border-radius: 0 0 7px 7px;
+  background-image: linear-gradient(0deg,
+    color-mix(in srgb, var(--frame) 62%, #000) 0, var(--frame) 1.5px, color-mix(in srgb, var(--frame) 55%, #fff) 3px,
+    var(--frame) 4.5px, color-mix(in srgb, var(--frame) 50%, #000) 5.5px, color-mix(in srgb, var(--frame) 50%, #000) 6.5px,
+    var(--frame) 7.5px, color-mix(in srgb, var(--frame) 60%, #fff) 9.5px, color-mix(in srgb, var(--frame) 80%, #000) 12px);
+}
 .noframe .hw { display: none !important; }
 
 /* ---------- pantalla ---------- */
@@ -376,8 +400,21 @@ body.present #panes { align-items: center; }
 .f-notch.land .cutout { width: 32px; height: 162px; border-radius: 0 20px 20px 0; top: 50%; left: 0; margin: -81px 0 0; }
 .f-punch .cutout { display: block; width: 12px; height: 12px; border-radius: 50%; top: 10px; left: 50%; margin-left: -6px; }
 .f-punch.land .cutout { top: 50%; left: 10px; margin: -6px 0 0; }
-.f-duo .cutout { display: block; width: 30px; height: 54px; border-radius: 15px; top: 9px; left: 50%; margin-left: -15px; }
-.f-duo.land .cutout { width: 54px; height: 30px; top: 50%; left: 9px; margin: -15px 0 0; }
+/* iPhone Duo cerrado: cámara perforada en la esquina superior derecha, alineada con la barra de estado */
+.f-duo .cutout {
+  display: block; width: 26px; height: 26px; border-radius: 50%; top: 12px; right: 18px;
+  background:
+    radial-gradient(circle at 44% 40%, rgba(150, 165, 230, .45) 0 1px, transparent 2px),
+    radial-gradient(circle, #23252d 0 3px, #15161b 4.5px 6.8px, #0a0a0c 8px 9.5px, #000 10.5px);
+  box-shadow: 0 0 0 .5px rgba(255, 255, 255, .06);
+}
+.f-duo.land .cutout { right: auto; left: 16px; top: 9px; }
+/* abierto: cámara bajo la pantalla, apenas una mancha más oscura sobre la mitad derecha */
+.f-duo-open .cutout {
+  display: block; width: 24px; height: 24px; border-radius: 50%; top: 26px; left: 71%; margin-left: -12px;
+  background: radial-gradient(circle, rgba(20, 22, 30, .07) 0 28%, rgba(20, 22, 30, .03) 52%, transparent 70%);
+}
+.f-duo-open.land .cutout { left: 26px; top: 29%; margin: -12px 0 0; }
 .noframe .cutout { display: none; }
 
 /* iPhone Duo abierto: pliegue en el centro de la pantalla y unión de las dos mitades en el marco */
@@ -392,14 +429,18 @@ body.present #panes { align-items: center; }
 }
 .f-duo-open.half .crease { opacity: 1; width: 64px; margin-left: -32px; }
 .f-duo-open.land.half .crease { width: auto; height: 64px; margin: -32px 0 0; }
+/* bisagra en el marco: una muesca en V en el canto y la tapa algo más oscura en el borde negro */
 .f-duo-open:not(.noframe)::before, .f-duo-open:not(.noframe)::after {
-  content: ""; position: absolute; left: 50%; width: 1px; height: 11px; margin-left: -.5px; background: rgba(0, 0, 0, .45);
+  content: ""; position: absolute; left: 50%; width: 64px; height: 16px; margin-left: -32px; pointer-events: none;
+  background:
+    linear-gradient(rgba(128, 128, 132, .75), rgba(128, 128, 132, .75)) 50% 0 / 7px 4px no-repeat,
+    linear-gradient(90deg, transparent, rgba(255, 255, 255, .05) 12%, rgba(255, 255, 255, .05) 88%, transparent) 0 4px / 100% 12px no-repeat;
+  -webkit-mask: linear-gradient(#000, #000) 0 4px / 100% 100% no-repeat, conic-gradient(from -45deg at 50% 100%, #000 90deg, transparent 0) 50% 0 / 7px 4px no-repeat;
 }
 .f-duo-open:not(.noframe)::before { top: 0; }
-.f-duo-open:not(.noframe)::after { bottom: 0; }
-.f-duo-open.land:not(.noframe)::before, .f-duo-open.land:not(.noframe)::after { left: auto; top: 50%; width: 11px; height: 1px; margin: -.5px 0 0; }
-.f-duo-open.land:not(.noframe)::before { left: 0; }
-.f-duo-open.land:not(.noframe)::after { right: 0; bottom: auto; }
+.f-duo-open:not(.noframe)::after { bottom: 0; transform: scaleY(-1); }
+.f-duo-open.land:not(.noframe)::before, .f-duo-open.land:not(.noframe)::after { left: 0; top: 50%; margin: -8px 0 0 -24px; transform: rotate(-90deg); }
+.f-duo-open.land:not(.noframe)::after { left: auto; right: 0; margin: -8px -24px 0 0; transform: rotate(90deg); }
 
 /* pantalla apagada (al plegar): una capa negra que solo anima opacity */
 .screen::after { content: ""; position: absolute; inset: 0; z-index: 20; background: #000; opacity: 0; pointer-events: none; }
@@ -413,24 +454,30 @@ body.present #panes { align-items: center; }
 .fold-fx.v .stay { left: 50%; border-radius: 0 var(--r) var(--r) 0; }
 .fold-fx.v .flap { left: 0; transform-origin: 100% 50%; will-change: transform; }
 .fold-fx.h .leaf { left: 0; right: 0; height: 50%; }
-.fold-fx.h .stay { top: 50%; border-radius: 0 0 var(--r) var(--r); }
-.fold-fx.h .flap { top: 0; transform-origin: 50% 100%; will-change: transform; }
-.fold-fx .stay, .fold-fx .face { background: var(--frame); box-shadow: inset 0 0 0 1.5px var(--edge), inset 0 0 0 4px rgba(0, 0, 0, .25); overflow: hidden; }
+/* en horizontal la mitad de arriba es la que queda: el Duo cerrado deja la bisagra abajo */
+.fold-fx.h .stay { top: 0; border-radius: var(--r) var(--r) 0 0; }
+.fold-fx.h .flap { top: 50%; transform-origin: 50% 0; will-change: transform; }
+.fold-fx .stay, .fold-fx .face { overflow: hidden; }
 .fold-fx .stay { box-shadow: inset 0 0 0 1.5px var(--edge), inset 0 0 0 4px rgba(0, 0, 0, .25), 0 28px 60px -14px rgba(0, 0, 0, .3); }
+.fold-fx .face { box-shadow: var(--rim); }
+.fold-fx .stay { box-shadow: var(--rim), 0 28px 60px -14px rgba(0, 0, 0, .3); }
 .fold-fx .face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .fold-fx.v .front { border-radius: var(--r) 0 0 var(--r); }
-.fold-fx.h .front { border-radius: var(--r) var(--r) 0 0; }
-.fold-fx .back { border-radius: var(--r); }
+.fold-fx.h .front { border-radius: 0 0 var(--r) var(--r); }
+/* la cara exterior es el Duo cerrado: esquinas casi rectas del lado de la bisagra */
+.fold-fx.v .back { border-radius: var(--rs) var(--rl) var(--rl) var(--rs); }
+.fold-fx.h .back { border-radius: var(--rl) var(--rl) var(--rs) var(--rs); }
 .fold-fx.v .back { transform: rotateY(180deg); }
 .fold-fx.h .back { transform: rotateX(180deg); }
 .fold-fx .glass { position: absolute; inset: var(--bz); background: #000; }
 .fold-fx.v .stay .glass { left: 0; border-radius: 0 var(--sr) var(--sr) 0; }
 .fold-fx.v .front .glass { right: 0; border-radius: var(--sr) 0 0 var(--sr); }
-.fold-fx.h .stay .glass { top: 0; border-radius: 0 0 var(--sr) var(--sr); }
-.fold-fx.h .front .glass { bottom: 0; border-radius: var(--sr) var(--sr) 0 0; }
-.fold-fx .back .glass { border-radius: var(--sr); }
-.fold-fx .pill { position: absolute; left: 50%; top: calc(var(--bz) + 9px * var(--s)); width: calc(30px * var(--s)); height: calc(54px * var(--s)); margin-left: calc(-15px * var(--s)); border-radius: 99px; background: #0b0b0c; }
-.fold-fx.h .pill { top: 50%; left: calc(var(--bz) + 9px * var(--s)); width: calc(54px * var(--s)); height: calc(30px * var(--s)); margin: calc(-15px * var(--s)) 0 0; }
+.fold-fx.h .stay .glass { bottom: 0; border-radius: var(--sr) var(--sr) 0 0; }
+.fold-fx.h .front .glass { top: 0; border-radius: 0 0 var(--sr) var(--sr); }
+.fold-fx.v .back .glass { border-radius: var(--ss) var(--sl) var(--sl) var(--ss); }
+.fold-fx.h .back .glass { border-radius: var(--sl) var(--sl) var(--ss) var(--ss); }
+.fold-fx .cam { position: absolute; top: calc(var(--bz) + 12px * var(--s)); right: calc(var(--bz) + 18px * var(--s)); width: calc(26px * var(--s)); height: calc(26px * var(--s)); border-radius: 50%; background: radial-gradient(circle, #23252d 0 11%, #15161b 15% 25%, #0a0a0c 29% 35%, #000 37%); }
+.fold-fx.h .cam { right: auto; left: calc(var(--bz) + 16px * var(--s)); top: calc(var(--bz) + 9px * var(--s)); }
 .fold-fx .shade { position: absolute; inset: 0; background: #000; opacity: 0; border-radius: inherit; }
 
 /* iPhone con botón de inicio */
@@ -459,7 +506,9 @@ body.present #panes { align-items: center; }
 .sys-top .sig { width: 33px; height: 11px; }
 .sys-top .bat { width: 26px; height: 12px; }
 .f-island .sys-top { padding-top: 5px; }
-.f-duo .sys-top { padding: 4px 30px 0 40px; font-size: 15px; }
+/* Duo cerrado: pantalla completa de borde a borde; íconos de estado a la izquierda de la cámara superior derecha */
+.f-duo .sys-top { padding: 0 54px 0 22px; font-size: 15px; }
+.f-duo.land .br-top { padding-left: 52px; }
 .f-duo-open .sys-top { font-size: 13px; padding: 0 22px; }
 .f-duo-open .sys-top .sig { width: 28px; height: 9px; }
 .f-duo-open .sys-top .bat { width: 22px; height: 10px; }

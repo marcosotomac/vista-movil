@@ -1,4 +1,4 @@
-import { DEVICES, ALIASES, PRESETS, GEO, FRAMES, byId, bezelFor, layout, chromeMajor, identity, withPosture } from './devices.js';
+import { DEVICES, ALIASES, PRESETS, GEO, FRAMES, byId, bezelFor, cornersFor, layout, chromeMajor, identity, withPosture } from './devices.js';
 import { $, $$, el, debounce, nextFrame, wait, toast, openPopover, closePopovers, showMenu } from './ui.js';
 import { attachConsole, addLog, logNav, initConsole } from './console-panel.js';
 import { initOverlay, attachOverlay, destroyOverlay, overlayScroll, overlayRelayout, overlayFrameReady, toggleOverlay } from './overlay.js';
@@ -185,16 +185,17 @@ function postEnv(p) {
   try { p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'env', env: envOf(p) }, '*'); } catch {}
 }
 
-/* hardware: [lado, posición, tamaño] para los cuatro botones */
+/* hardware: [lado, posición, tamaño] para los botones (y la bisagra del plegable cerrado) */
 const HW = {
   island: [['L', '17%', 30], ['L', '25%', 58], ['L', '34%', 58], ['R', '28%', 92]],
   notch: [['L', '17%', 30], ['L', '25%', 58], ['L', '34%', 58], ['R', '28%', 92]],
   home: [['L', '13%', 26], ['L', '21%', 50], ['L', '30%', 50], ['R', '19%', 50]],
   punch: [null, ['R', '20%', 90], null, ['R', '38%', 52]],
   tablet: [null, ['R', '7%', 44], ['R', '12%', 44], ['T', '7%', 52]],
-  // iPhone Duo: volumen en el borde superior; botón lateral (Touch ID) y Control de Cámara a la derecha
-  duo: [['T', '62%', 40], ['T', '46%', 40], ['R', '20%', 64], ['R', '62%', 42]],
-  'duo-open': [['T', '31%', 40], ['T', '23%', 40], ['R', '20%', 64], ['R', '62%', 42]],
+  // iPhone Duo: dos de volumen en el borde superior (hacia la derecha) y un botón lateral largo a la
+  // derecha; cerrado se ve además la bisagra (H) a la izquierda. Medidas tomadas de los renders
+  duo: [['T', '25%', 61], ['T', '41%', 61], ['R', '28.8%', 108], null, ['H']],
+  'duo-open': [['T', '12.8%', 57], ['T', '21%', 57], ['R', '28.7%', 100]],
 };
 
 /* ---------- panel de cada dispositivo ---------- */
@@ -287,12 +288,13 @@ function render(p) {
   p.el.classList.toggle('is-custom', d.id === 'custom');
   p.device.className = `device f-${d.frame} os-${d.os}${p.land ? ' land' : ''}${framed ? '' : ' noframe'}${foldable && p.posture === 'half' ? ' half' : ''}`;
   p.device.dataset.color = S.color;
-  p.device.style.cssText = `width:${W}px;height:${H}px;padding:${bz[0]}px ${bz[1]}px ${bz[2]}px ${bz[3]}px;border-radius:${p.radius}px`;
+  const rads = (screen) => (framed ? cornersFor(d.frame, p.land, screen) : [0, 0, 0, 0]).map((v) => v + 'px').join(' ');
+  p.device.style.cssText = `width:${W}px;height:${H}px;padding:${bz[0]}px ${bz[1]}px ${bz[2]}px ${bz[3]}px;border-radius:${rads(false)}`;
   p.scaler.style.width = W + 'px';
   p.scaler.style.height = H + 'px';
   p.screen.style.width = L.sw + 'px';
   p.screen.style.height = L.sh + 'px';
-  p.screen.style.borderRadius = (framed ? f.screenRadius : 0) + 'px';
+  p.screen.style.borderRadius = rads(true);
 
   const hw = HW[d.frame] || [];
   p.hw.forEach((b, i) => {
@@ -326,6 +328,20 @@ function render(p) {
   if (S.zoom === 'fit' && panes.length > 1) panes.forEach((q) => q.W && applyScale(q));
   else applyScale(p);
   repositionPush(p);
+}
+
+// Radios de las cuatro esquinas del marco (px sin escala). Pueden ser distintos: el Duo cerrado
+// tiene casi rectas las del lado de la bisagra
+function cornersOf(el) {
+  const cs = getComputedStyle(el);
+  return ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius'].map((k) => parseFloat(cs[k]) || 0);
+}
+// Lo mismo como fracción del ancho, para el compositor: un número si son iguales, si no las cuatro
+function devRadOf(el) {
+  const w = Math.max(1, el.offsetWidth);
+  const c = cornersOf(el).map((x) => x / w);
+  if (!c.some(Boolean)) return 44 / w;
+  return c.every((x) => x === c[0]) ? c[0] : c;
 }
 
 function show(node, size, cssText) {
@@ -561,12 +577,12 @@ async function setPosture(p, posture) {
   // la hoja fija termina exactamente donde queda el dispositivo cerrado
   const half = vertical
     ? { x: open.left + open.width / 2, y: open.top, w: open.width / 2, h: open.height }
-    : { x: open.left, y: open.top + open.height / 2, w: open.width, h: open.height / 2 };
+    : { x: open.left, y: open.top, w: open.width, h: open.height / 2 };
   const sx = shut.width / half.w, sy = shut.height / half.h;
   const tx = shut.left - open.left - (half.x - open.left) * sx;
   const ty = shut.top - open.top - (half.y - open.top) * sy;
   const folded = `translate(${tx}px, ${ty}px) scale(${sx}, ${sy})`;
-  const turned = vertical ? 'rotateY(180deg)' : 'rotateX(-180deg)';
+  const turned = vertical ? 'rotateY(180deg)' : 'rotateX(180deg)';
   // bisagra física: arranca suave, acelera y se asienta sin rebote
   const ease = 'cubic-bezier(.45, .05, .2, 1)';
   const T = 640;
@@ -595,7 +611,8 @@ function buildFold(r, scale, vars, vertical, shot, closing, sr) {
   const div = (cls, style = '') => { const n = document.createElement('div'); n.className = cls; n.style.cssText = style; return n; };
   const fo = FRAMES['duo-open'];
   const R = fo.radius * scale, bz = fo.bezel[0] * scale, scr = fo.screenRadius * scale;
-  const root = div('fold-fx ' + (vertical ? 'v' : 'h'), `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;--frame:${vars.frame};--edge:${vars.edge};--r:${R}px;--bz:${bz}px;--sr:${scr}px;--s:${scale};--persp:${Math.round(2600 * scale)}px`);
+  const [cs, cl] = FRAMES.duo.corners, [ss, sl] = FRAMES.duo.screenCorners; // cara exterior (cerrado)
+  const root = div('fold-fx ' + (vertical ? 'v' : 'h'), `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;--frame:${vars.frame};--edge:${vars.edge};--r:${R}px;--bz:${bz}px;--sr:${scr}px;--rs:${cs * scale}px;--rl:${cl * scale}px;--ss:${ss * scale}px;--sl:${sl * scale}px;--s:${scale};--persp:${Math.round(2600 * scale)}px`);
   const glass = (part) => {
     const g = div('glass');
     if (!shot) return g;
@@ -610,7 +627,7 @@ function buildFold(r, scale, vars, vertical, shot, closing, sr) {
     }
     if (part !== 'cover' && closing) {
       const dx = part === 'stay' && vertical ? sr.width / 2 : 0;
-      const dy = part === 'stay' && !vertical ? sr.height / 2 : 0;
+      const dy = part === 'front' && !vertical ? sr.height / 2 : 0;
       g.style.cssText = at(-(sr.left + dx), -(sr.top + dy));
     }
     return g;
@@ -623,7 +640,7 @@ function buildFold(r, scale, vars, vertical, shot, closing, sr) {
   const shadeBack = div('shade');
   const shadeStay = div('shade');
   front.append(glass('front'), shadeFront);
-  back.append(glass('cover'), ...(shot && !closing ? [] : [div('pill')]), shadeBack); // la foto ya trae la isla
+  back.append(glass('cover'), ...(shot && !closing ? [] : [div('cam')]), shadeBack); // la foto ya trae la cámara
   stay.append(glass('stay'), shadeStay);
   flap.append(front, back);
   root.append(stay, flap);
@@ -1064,8 +1081,10 @@ async function capturePane(p, withFrame, { shooter = null, density } = {}) {
       const k = img.width / v.width;
       const cv = new OffscreenCanvas(img.width, img.height);
       const ctx = cv.getContext('2d');
-      const rad = (target === p.device ? p.radius : 0) * p.scale * k;
-      if (rad) { ctx.beginPath(); ctx.roundRect(0, 0, cv.width, cv.height, rad); ctx.clip(); }
+      if (target === p.device && p.radius) {
+        const rad = cornersOf(p.device).map((x) => x * p.scale * k);
+        ctx.beginPath(); ctx.roundRect(0, 0, cv.width, cv.height, rad); ctx.clip();
+      }
       ctx.drawImage(img, 0, 0);
       blob = await cv.convertToBlob({ type: 'image/png' });
       if (v.width < r.width - 1 || v.height < r.height - 1) toast('El dispositivo no cabe completo: baja el zoom para capturarlo entero');
@@ -1752,7 +1771,7 @@ function captureGeo(spec, target) {
   });
   return {
     kind: spec.kind, screen: rel(spec.pane.screen), device: rel(dev), hw,
-    devRad: (parseFloat(getComputedStyle(dev).borderRadius) || 44) / Math.max(1, dev.offsetWidth),
+    devRad: devRadOf(dev),
   };
 }
 
@@ -2140,7 +2159,7 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
       worker.onmessage = (e) => { if (e.data.type === 'size' && rec) { rec.size = [e.data.W, e.data.H]; placeRecUi(); } };
       const crop = computeRecCrop();
       rec.crop = crop;
-      const devRad = cropDevice ? (parseFloat(getComputedStyle(pane.device).borderRadius) || 44) / Math.max(1, pane.device.offsetWidth) : 0;
+      const devRad = cropDevice ? devRadOf(pane.device) : 0;
       worker.postMessage({
         type: 'init', src: proc.readable, crop, out: gen.writable, cam: null,
         W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, tilt, margin: rec.margin,
