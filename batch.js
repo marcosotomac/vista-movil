@@ -154,7 +154,8 @@ async function startBatch() {
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 60, max: 60 }, displaySurface: 'browser' },
+      // al tamaño exacto del dispositivo: sin reescalado, los iframes se maquetan a su ancho real
+      video: { frameRate: { ideal: 60, max: 60 }, displaySurface: 'browser', ...ctx.captureSize(pane) },
       audio: { suppressLocalAudioPlayback: false },
       preferCurrentTab: true,
       selfBrowserSurface: 'include',

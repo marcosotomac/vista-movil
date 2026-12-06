@@ -370,13 +370,36 @@ function fitScale(p) {
   const availW = stage.clientWidth - 64;
   // Varios dispositivos: una sola escala para todos, en una fila y con su tamaño relativo real.
   // Si quedarían demasiado chicos, cada uno se ajusta por su cuenta y bajan de línea.
-  const row = panes.filter((q) => q.W);
+  const row = soloPane ? [] : panes.filter((q) => q.W);
   if (row.length > 1 && row.includes(p)) {
     const gaps = 56 * (row.length - 1);
     const shared = Math.min(1, (availW - gaps) / row.reduce((t, q) => t + q.W, 0), ...row.map((q) => availH / q.H));
     if (shared >= 0.42) return shared;
   }
   return Math.min(1, availH / p.H, availW / p.W);
+}
+
+// Enfoque de grabación: con varios paneles, el que se graba ocupa el escenario (más píxeles de origen, video
+// más nítido) y los demás se apartan sin desmontarse: sus iframes conservan el tamaño y el estado de la página.
+let soloPane = null;
+function setSolo(p) {
+  if (soloPane === p) return;
+  const moving = p || soloPane;
+  const from = moving?.sizer.getBoundingClientRect();
+  soloPane?.el.classList.remove('rec-solo');
+  soloPane = p;
+  p?.el.classList.add('rec-solo');
+  document.body.classList.toggle('rec-solo', !!p);
+  for (const q of panes) applyScale(q);
+  if (!from || !moving.el.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  // FLIP: el dispositivo se desliza y crece desde donde estaba
+  const to = moving.sizer.getBoundingClientRect();
+  if (!to.width) return;
+  const k = from.width / to.width;
+  moving.sizer.animate([
+    { transformOrigin: '0 0', transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${k})` },
+    { transformOrigin: '0 0', transform: 'none' },
+  ], { duration: 340, easing: 'cubic-bezier(.2, .8, .2, 1)' });
 }
 
 function applyScale(p) {
@@ -898,15 +921,65 @@ async function ensureSimTabVisible() {
   return self.windowId;
 }
 
-async function capturePane(p, withFrame) {
+// Captura nativa: con el depurador, Chromium vuelve a rasterizar la pestaña a la densidad pedida solo para
+// la foto. La ventana no cambia de tamaño ni de aspecto y los iframes salen a la resolución del dispositivo
+// real (un iPhone 18 Pro a 1206 × 2622). Si no se puede adjuntar (DevTools abierto en la pestaña), null.
+const MAX_SIDE = 8192;
+async function nativeShooter() {
+  if (!ext || !chrome.debugger || !chrome.tabs?.getCurrent) return null;
+  const self = await chrome.tabs.getCurrent().catch(() => null);
+  if (!self) return null;
+  const T = { tabId: self.id };
+  try { await chrome.debugger.attach(T, '1.3'); } catch { return null; }
+  const send = (m, prm) => chrome.debugger.sendCommand(T, m, prm);
+  let dsf = 0;
+  return {
+    // r: rectángulo en px CSS del simulador; k: píxeles de salida por px CSS del simulador
+    async shot(r, k) {
+      k = Math.min(k, MAX_SIDE / Math.max(1, r.width), MAX_SIDE / Math.max(1, r.height));
+      if (Math.abs(k - dsf) > 1e-4) {
+        await send('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: k, mobile: false });
+        dsf = k;
+        // el raster nuevo (también el de los iframes) tarda un par de cuadros en completarse
+        await nextFrame(); await nextFrame(); await wait(180);
+      }
+      const { data } = await send('Page.captureScreenshot', {
+        format: 'png', fromSurface: true,
+        clip: { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height, scale: 1 },
+      });
+      return createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+    },
+    async close() {
+      if (dsf) await send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+      await chrome.debugger.detach(T).catch(() => {});
+    },
+  };
+}
+
+// Píxeles de salida por px CSS del simulador para que la web salga a `density` px por px CSS del dispositivo
+const nativeK = (p, density = deviceOf(p).dpr) => density * p.L.vw / Math.max(1, p.iframe.getBoundingClientRect().width);
+
+// Recorte visible (dentro del escenario) del elemento
+function visibleRect(el) {
+  const r = el.getBoundingClientRect();
+  const sr = stage.getBoundingClientRect();
+  const x = Math.max(r.left, sr.left), y = Math.max(r.top, sr.top);
+  const w = Math.min(r.right, sr.right) - x, h = Math.min(r.bottom, sr.bottom) - y;
+  return { r, v: { left: x, top: y, width: w, height: h } };
+}
+
+async function capturePane(p, withFrame, { shooter = null, density } = {}) {
   if (!ext) { toast('Las capturas funcionan dentro de la extensión'); return null; }
   if (captureBusy) return null;
   captureBusy = true;
   closePopovers();
+  const own = !shooter;
+  if (own) shooter = await nativeShooter();
   const target = withFrame && S.frame ? p.device : p.screen;
-  // Sube temporalmente la escala a la mayor que quepa en pantalla para obtener más resolución
+  // Sin captura nativa, la resolución depende de la escala en pantalla: se sube a la mayor que quepa.
+  // Con captura nativa solo se reduce si el dispositivo no cabe entero.
   const maxS = Math.min(1, (stage.clientHeight - 24) / p.H, (stage.clientWidth - 24) / p.W);
-  const boosted = maxS > p.scale + 0.01;
+  const boosted = shooter ? maxS < p.scale - 0.01 : maxS > p.scale + 0.01;
   if (boosted) { p.frozenScale = maxS; applyScale(p); }
   document.body.classList.add('capturing'); // la capa de diseño es una referencia, no sale en la foto
   target.scrollIntoView({ block: 'center', inline: 'center' });
@@ -914,27 +987,34 @@ async function capturePane(p, withFrame) {
   if (boosted) await wait(120);
   let blob = null;
   try {
-    const winId = await ensureSimTabVisible();
-    const dataUrl = await chrome.tabs.captureVisibleTab(winId, { format: 'png' });
-    if (document.hidden) throw new Error('Mantén esta pestaña activa durante la captura');
-    const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    let img, r, v;
+    if (shooter) {
+      ({ r, v } = visibleRect(target));
+      img = await shooter.shot(v, nativeK(p, density));
+    } else {
+      const winId = await ensureSimTabVisible();
+      const dataUrl = await chrome.tabs.captureVisibleTab(winId, { format: 'png' });
+      if (document.hidden) throw new Error('Mantén esta pestaña activa durante la captura');
+      const full = await createImageBitmap(await (await fetch(dataUrl)).blob());
+      const kk = full.width / innerWidth;
+      ({ r, v } = visibleRect(target));
+      img = await createImageBitmap(full, Math.round(v.left * kk), Math.round(v.top * kk), Math.round(v.width * kk), Math.round(v.height * kk));
+      full.close();
+    }
     try {
-      const k = img.width / innerWidth;
-      const r = target.getBoundingClientRect();
-      const sr = stage.getBoundingClientRect();
-      const x = Math.max(r.left, sr.left), y = Math.max(r.top, sr.top);
-      const w = Math.min(r.right, sr.right) - x, h = Math.min(r.bottom, sr.bottom) - y;
-      const cv = new OffscreenCanvas(Math.round(w * k), Math.round(h * k));
+      const k = img.width / v.width;
+      const cv = new OffscreenCanvas(img.width, img.height);
       const ctx = cv.getContext('2d');
       const rad = (target === p.device ? p.radius : 0) * p.scale * k;
       if (rad) { ctx.beginPath(); ctx.roundRect(0, 0, cv.width, cv.height, rad); ctx.clip(); }
-      ctx.drawImage(img, x * k, y * k, w * k, h * k, 0, 0, cv.width, cv.height);
+      ctx.drawImage(img, 0, 0);
       blob = await cv.convertToBlob({ type: 'image/png' });
-      if (w < r.width - 1 || h < r.height - 1) toast('El dispositivo no cabe completo: baja el zoom para capturarlo entero');
+      if (v.width < r.width - 1 || v.height < r.height - 1) toast('El dispositivo no cabe completo: baja el zoom para capturarlo entero');
     } finally { img.close(); }
   } catch (err) {
     toast('No se pudo capturar: ' + (err?.message || err));
   } finally {
+    if (own) await shooter?.close();
     document.body.classList.remove('capturing');
     if (boosted) { p.frozenScale = 0; applyScale(p); }
     captureBusy = false;
@@ -988,8 +1068,10 @@ async function captureFullPage(p) {
   if (!p?.url || captureBusy) return;
   captureBusy = true;
   closePopovers();
+  const shooter = await nativeShooter();
   const maxS = Math.min(1, (stage.clientHeight - 24) / p.H, (stage.clientWidth - 24) / p.W);
-  const adjusted = Math.abs(maxS - p.scale) > 0.01;
+  // con captura nativa la escala en pantalla no cambia la resolución: solo se reduce si no cabe
+  const adjusted = shooter ? maxS < p.scale - 0.01 : Math.abs(maxS - p.scale) > 0.01;
   if (adjusted) { p.frozenScale = maxS; applyScale(p); }
   document.body.classList.add('capturing', 'fullshot');
   p.screen.scrollIntoView({ block: 'center', inline: 'center' });
@@ -997,17 +1079,23 @@ async function captureFullPage(p) {
   if (adjusted) await wait(120);
 
   const captureSlice = async () => {
-    const winId = await ensureSimTabVisible();
-    const dataUrl = await chrome.tabs.captureVisibleTab(winId, { format: 'png' });
-    if (document.hidden) throw new Error('Mantén esta pestaña activa durante la captura');
-    const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
-    const k = img.width / innerWidth;
+    const { v } = visibleRect(p.iframe);
     const r = p.iframe.getBoundingClientRect();
-    const sr = stage.getBoundingClientRect();
-    const x = Math.max(r.left, sr.left), y = Math.max(r.top, sr.top);
-    const w = Math.min(r.right, sr.right) - x, h = Math.min(r.bottom, sr.bottom) - y;
-    const cv = new OffscreenCanvas(Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k)));
-    cv.getContext('2d').drawImage(img, x * k, y * k, w * k, h * k, 0, 0, cv.width, cv.height);
+    let img;
+    if (shooter) img = await shooter.shot(v, nativeK(p));
+    else {
+      const winId = await ensureSimTabVisible();
+      const dataUrl = await chrome.tabs.captureVisibleTab(winId, { format: 'png' });
+      if (document.hidden) throw new Error('Mantén esta pestaña activa durante la captura');
+      const full = await createImageBitmap(await (await fetch(dataUrl)).blob());
+      const kk = full.width / innerWidth;
+      img = await createImageBitmap(full, Math.round(v.left * kk), Math.round(v.top * kk), Math.max(2, Math.round(v.width * kk)), Math.max(2, Math.round(v.height * kk)));
+      full.close();
+    }
+    const k = img.width / v.width;
+    const h = v.height;
+    const cv = new OffscreenCanvas(img.width, img.height);
+    cv.getContext('2d').drawImage(img, 0, 0);
     img.close();
     const pxPerCss = (r.width * k) / Math.max(1, p.L.vw);
     const visCssH = Math.max(80, Math.floor((h * k) / pxPerCss));
@@ -1039,7 +1127,7 @@ async function captureFullPage(p) {
 
     for (let i = 1; i < steps && covered < totalH; i++) {
       toast(`Capturando página ${i + 1}/${steps}…`, 1500);
-      await wait(560); // respeta el límite de captureVisibleTab (2/s)
+      if (!shooter) await wait(560); // respeta el límite de captureVisibleTab (2/s)
       const readyN = waitFsMsg(p, 'fullshot-ready');
       p.iframe.contentWindow.postMessage({ __vm: 1, t: 'fullshot-step', y: covered, hideFixed: true }, '*');
       const { sy } = await readyN;
@@ -1057,6 +1145,7 @@ async function captureFullPage(p) {
   } catch (err) {
     toast('No se pudo capturar la página completa: ' + (err?.message || err));
   } finally {
+    await shooter?.close();
     if (prepped) p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'fullshot-end' }, '*');
     document.body.classList.remove('capturing', 'fullshot');
     if (adjusted) { p.frozenScale = 0; applyScale(p); }
@@ -1081,11 +1170,16 @@ function opaqueBg(node) {
 async function shootAll(copy = false) {
   if (panes.length === 1) return shoot(panes[0], true, copy);
   const shots = [];
-  for (const [i, p] of panes.entries()) {
-    if (i) await wait(550); // Chromium permite 2 capturas por segundo
-    const b = await capturePane(p, true);
-    if (b) shots.push({ bmp: await createImageBitmap(b), p });
-  }
+  const shooter = await nativeShooter();
+  // misma densidad para todos: la lámina conserva las proporciones reales entre dispositivos
+  const density = Math.max(...panes.map((p) => deviceOf(p).dpr));
+  try {
+    for (const [i, p] of panes.entries()) {
+      if (i && !shooter) await wait(550); // Chromium permite 2 capturas por segundo
+      const b = await capturePane(p, true, { shooter, density });
+      if (b) shots.push({ bmp: await createImageBitmap(b), p });
+    }
+  } finally { await shooter?.close(); }
   if (!shots.length) return;
   const H0 = Math.max(...shots.map((s) => s.bmp.height));
   const gap = Math.round(H0 * 0.07);
@@ -1298,8 +1392,32 @@ function initRecSetup() {
   initBubble();
 }
 
+// Techo de bitrate generoso para texto fino y scroll rápido; el modo variable gasta poco en escenas quietas
+const recBitrate = (px) => Math.round(Math.min(40e6, Math.max(10e6, px * 60 * 0.16)));
+
 function recTarget(spec) {
   return spec.kind === 'all' ? panesEl : spec.pane.sizer;
+}
+
+// Restricciones de video para pedir la captura al tamaño exacto del recorte, en píxeles físicos.
+// Si Chromium tuviera que ampliar el recorte para llenar un cuadro más grande, renderizaría la pestaña
+// a más densidad y los iframes de otro origen se maquetarían más anchos (402 → 618 px con dos paneles).
+// A tamaño exacto no hay reescalado: el video es píxel a píxel y la web se ve como en el dispositivo.
+function captureSize(target, { tight = false, all = false } = {}) {
+  const cls = tight ? ['rec-target', 'rec-tight'] : ['rec-target'];
+  const had = cls.filter((c) => target.classList.contains(c));
+  const hadAll = document.body.classList.contains('rec-all');
+  target.classList.add(...cls);
+  if (all) document.body.classList.add('rec-all');
+  // tamaño de maquetación: ignora la animación FLIP que pueda estar en curso
+  const br = target.getBoundingClientRect();
+  const r = target.getAnimations().length ? { width: target.offsetWidth, height: target.offsetHeight } : br;
+  target.classList.remove(...cls.filter((c) => !had.includes(c)));
+  if (all && !hadAll) document.body.classList.remove('rec-all');
+  // hacia abajo: un píxel de más bastaría para que Chromium reescale toda la pestaña
+  const w = Math.max(2, Math.floor(r.width * devicePixelRatio));
+  const h = Math.max(2, Math.floor(r.height * devicePixelRatio));
+  return { width: { ideal: w }, height: { ideal: h } };
 }
 
 // Un solo inicio a la vez: mientras el selector de captura está abierto, otro clic o la V no abren otro
@@ -1310,6 +1428,7 @@ async function startRecording(spec) {
   try { await beginRecording(spec); }
   catch (err) {
     cleanupRecording();
+    setSolo(null);
     spec.onCancelled?.();
     toast('No se pudo grabar: ' + (err?.message || err));
   } finally { recStarting = false; }
@@ -1318,6 +1437,7 @@ async function startRecording(spec) {
 async function beginRecording(spec) {
   const o = spec.opts || recOpts();
   closePopovers();
+  if (spec.kind !== 'all' && panes.length > 1 && spec.pane) setSolo(spec.pane);
   // Solo pantalla: con compositor recortamos directamente a .screen sin tocar dimensiones ni el marco
   // (evita que Chromium desescale los iframes de otro origen). Sin compositor, ocultamos el marco antes.
   const cropScreen = spec.kind === 'screen' && canCompose;
@@ -1326,13 +1446,15 @@ async function beginRecording(spec) {
   if (cropScreen) spec.pane.device.classList.add('rec-screen-only');
   if (bare) { bare.frozenScale = bare.scale; bare.bare = true; render(bare); }
   const unbare = () => {
+    setSolo(null);
     if (cropScreen) spec.pane.device.classList.remove('rec-screen-only');
     if (bare) { bare.bare = false; bare.frozenScale = prevFrozen; render(bare); }
   };
+  const size = captureSize(recTarget(spec), { tight: !!bare, all: spec.kind === 'all' });
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 60, max: 60 }, displaySurface: 'browser' }, // sin pedir más resolución: Chromium reescalaría la pestaña y deformaría los iframes
+      video: { frameRate: { ideal: 60, max: 60 }, displaySurface: 'browser', ...size },
       audio: { suppressLocalAudioPlayback: false },
       preferCurrentTab: true,
       selfBrowserSurface: 'include',
@@ -1453,7 +1575,7 @@ async function beginRecording(spec) {
   const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
   const r = target.getBoundingClientRect();
   const px = fmt ? fmt[0] * fmt[1] : r.width * r.height * devicePixelRatio * devicePixelRatio;
-  const videoBitsPerSecond = Math.round(Math.min(25e6, Math.max(8e6, px * 60 * 0.12)));
+  const videoBitsPerSecond = recBitrate(px);
   const audio = mixAudio(stream.getAudioTracks()[0], media?.getAudioTracks()[0]);
   const mr = new MediaRecorder(new MediaStream([videoTrack, ...audio]), { mimeType, videoBitsPerSecond, audioBitsPerSecond: 192000 });
   const chunks = [];
@@ -1809,6 +1931,7 @@ function cleanupRecording() {
   document.body.classList.remove('rec-all', 'rec-cursor');
   const pane = rec.spec.pane;
   rec = null;
+  setSolo(null);
   if (isTakePlaying()) stopTakePlay();
   rehost();
   for (const p of panes) p.ptrDown = false;
@@ -1912,7 +2035,7 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
     const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
     const r = target.getBoundingClientRect();
     const px = fmt ? fmt[0] * fmt[1] : r.width * r.height * devicePixelRatio * devicePixelRatio;
-    const videoBitsPerSecond = Math.round(Math.min(25e6, Math.max(8e6, px * 60 * 0.12)));
+    const videoBitsPerSecond = recBitrate(px);
     const mr = new MediaRecorder(new MediaStream([videoTrack, ...(audioTrack ? [audioTrack] : [])]), { mimeType, videoBitsPerSecond });
     const chunks = [];
     mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
@@ -3234,6 +3357,7 @@ new ResizeObserver(relayout).observe(stage);
     currentTheme: () => S.theme,
     currentLang: () => S.lang,
     isRecBusy: () => !!rec || recStarting,
+    captureSize: (pane) => captureSize(pane.sizer),
     applyVariant: async (pane, { deviceId, theme, lang }) => {
       if (deviceId && pane.deviceId !== deviceId) await changeDevice(pane, deviceId);
       if (theme != null && S.theme !== theme) await setSetting('theme', theme);

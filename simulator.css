@@ -127,6 +127,8 @@ select:focus-visible { box-shadow: 0 0 0 3px var(--ring); }
 .sizer.rec-target { box-sizing: content-box; padding: 36px; margin: -36px; }
 .rec-target .grip { display: none; }
 .sizer.rec-target.rec-tight { padding: 0; margin: 0; }
+/* enfoque de grabación: los otros paneles salen del flujo sin desmontarse (sus iframes no se redimensionan) */
+body.rec-solo .pane:not(.rec-solo) { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; animation: none; }
 .rec-tight .device.noframe { box-shadow: none; }
 .device.rec-screen-only .cutout { display: none !important; }
 .device.rec-screen-only .screen { border-radius: 0 !important; }
