@@ -27,10 +27,13 @@ export function openPopover(pop, anchor) {
   const w = pop.offsetWidth;
   const left = Math.max(8, Math.min(innerWidth - w - 8, a.right - w));
   pop.style.left = left + 'px';
-  pop.style.top = a.bottom + 6 + 'px';
-  pop.style.transformOrigin = `${a.left + a.width / 2 - left}px top`;
-  const maxH = innerHeight - a.bottom - 16;
-  pop.style.maxHeight = maxH + 'px';
+  // hacia abajo si cabe; si no (botones al pie, como en el editor), hacia arriba
+  const below = innerHeight - a.bottom - 16, above = a.top - 16;
+  const up = pop.scrollHeight > below && above > below;
+  pop.style.top = up ? '' : a.bottom + 6 + 'px';
+  pop.style.bottom = up ? innerHeight - a.top + 6 + 'px' : '';
+  pop.style.transformOrigin = `${a.left + a.width / 2 - left}px ${up ? 'bottom' : 'top'}`;
+  pop.style.maxHeight = (up ? above : below) + 'px';
   pop.style.overflowY = 'auto';
   anchor.classList.add('on');
 }
@@ -56,4 +59,24 @@ export function showMenu(anchor, items) {
     menu.append(b);
   }
   openPopover(menu, anchor);
+}
+
+// IndexedDB mínimo: un almacén 'o' por base. idb(modo, (store) => petición) → resultado
+export function idbStore(name) {
+  let dbp = null;
+  const db = () => (dbp ||= new Promise((res, rej) => {
+    const r = indexedDB.open(name, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('o');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  return async (mode, fn) => {
+    const d = await db();
+    return new Promise((res, rej) => {
+      const tx = d.transaction('o', mode);
+      const q = fn(tx.objectStore('o'));
+      tx.oncomplete = () => res(q?.result);
+      tx.onerror = () => rej(tx.error);
+    });
+  };
 }

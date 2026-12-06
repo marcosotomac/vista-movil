@@ -118,7 +118,7 @@ export function parseFmp4(buffer) {
 }
 
 // Origen común de todas las pistas (s): audio y video conservan su desfase real
-const originOf = (parsed) => Math.min(...parsed.tracks.map((t) => t.samples[0].dts / t.timescale));
+export const originOf = (parsed) => Math.min(...parsed.tracks.map((t) => t.samples[0].dts / t.timescale));
 
 export const durationOf = (parsed) => {
   const o = originOf(parsed);
@@ -302,4 +302,63 @@ export function writeMp4(parsed, start = 0, end = Infinity) {
   o += 8;
   for (const x of tracks) for (const p of x.picked) { out.set(src.subarray(p.offset, p.offset + p.size), o); o += p.size; }
   return out;
+}
+
+/* ---------- pistas nuevas (render con recodificación) ---------- */
+
+export function audioTrackOf(parsed) {
+  return parsed.tracks.find((t) => t.handler === 'soun') || null;
+}
+
+// AudioDecoderConfig de una pista AAC: canales y frecuencia del mp4a, AudioSpecificConfig del esds
+export function audioConfig(track) {
+  const s = track.stsd;
+  const v = new DataView(s.buffer, s.byteOffset, s.byteLength);
+  const at = (tag) => { for (let i = 8; i < s.length - 4; i++) if (s[i] === tag.charCodeAt(0) && s[i + 1] === tag.charCodeAt(1) && s[i + 2] === tag.charCodeAt(2) && s[i + 3] === tag.charCodeAt(3)) return i - 4; return -1; };
+  const m = at('mp4a');
+  const e = at('esds');
+  if (m < 0 || e < 0) return null;
+  const numberOfChannels = v.getUint16(m + 8 + 16);
+  const sampleRate = v.getUint32(m + 8 + 24) >>> 16;
+  // descriptores: 0x03 ES → 0x04 DecoderConfig → 0x05 DecoderSpecificInfo
+  let o = e + 12;
+  const end = e + v.getUint32(e);
+  const len = () => { let n = 0, b; do { b = s[o++]; n = (n << 7) | (b & 0x7f); } while (b & 0x80); return n; };
+  let asc = null;
+  while (o < end && !asc) {
+    const tag = s[o++];
+    const n = len();
+    if (tag === 0x03) { const flags = s[o + 2]; o += 3 + (flags & 0x80 ? 2 : 0) + (flags & 0x40 ? 1 + s[o + 3] : 0) + (flags & 0x20 ? 2 : 0); }
+    else if (tag === 0x04) o += 13;
+    else if (tag === 0x05) asc = s.slice(o, o + n);
+    else o += n;
+  }
+  if (!asc) return null;
+  return { codec: 'mp4a.40.2', sampleRate, numberOfChannels, description: asc };
+}
+
+const u16 = (n) => bytes(2, (v) => v.setUint16(0, n));
+const u32 = (n) => bytes(4, (v) => v.setUint32(0, n));
+
+// stsd con una entrada avc1 (avcC = description que entrega VideoEncoder)
+export function avcStsd(avcC, width, height) {
+  const entry = box('avc1',
+    new Uint8Array(6), u16(1), new Uint8Array(16), u16(width), u16(height),
+    u32(0x00480000), u32(0x00480000), u32(0), u16(1), new Uint8Array(32), u16(0x18), bytes(2, (v) => v.setInt16(0, -1)),
+    box('avcC', new Uint8Array(avcC)));
+  return box('stsd', full(0, 0), u32(1), entry);
+}
+
+// stsd con una entrada mp4a (AAC-LC); asc = AudioSpecificConfig que entrega AudioEncoder
+export function aacStsd(asc, channels, sampleRate, bitrate) {
+  const d = (tag, ...parts) => {
+    const n = parts.reduce((a, p) => a + p.length, 0);
+    return new Uint8Array([tag, 0x80, 0x80, 0x80, n, ...parts.flatMap((p) => [...p])]);
+  };
+  const dsi = d(0x05, new Uint8Array(asc));
+  const dcd = d(0x04, new Uint8Array([0x40, 0x15, 0, 0, 0]), u32(bitrate), u32(bitrate), dsi);
+  const es = d(0x03, u16(0), new Uint8Array([0]), dcd, d(0x06, new Uint8Array([2])));
+  const esds = box('esds', full(0, 0), es);
+  const entry = box('mp4a', new Uint8Array(6), u16(1), new Uint8Array(8), u16(channels), u16(16), u16(0), u16(0), u32(sampleRate * 65536), esds);
+  return box('stsd', full(0, 0), u32(1), entry);
 }

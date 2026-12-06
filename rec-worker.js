@@ -6,6 +6,8 @@
 let W = 0, H = 0;           // tamaño del lienzo (0 = el de la captura)
 let round = 0;              // radio de las esquinas (fracción del ancho) cuando se graba solo la pantalla
 let bg = '#e8e8eb';
+let bgImg = null;            // fondo pintado (degradado o imagen) al tamaño del lienzo
+let blurBg = false;          // fondo = el propio contenido desenfocado (solo pantalla)
 let zoomLevel = 1.5;
 let margin = 0.9;           // cuánto del lienzo ocupa el dispositivo en los formatos fijos
 let canvas = null, ctx = null;
@@ -18,6 +20,11 @@ let dirty = true;
 let inflight = 0;            // frames entregados al codificador y aún sin confirmar
 const MAX_INFLIGHT = 2;     // dos en vuelo: se dibuja el siguiente mientras la GPU termina el anterior
 let stopped = false;
+
+// teclas en pantalla: texto ya agrupado por la página; aquí solo se dibuja y se desvanece
+const KEY_HOLD = 1500, KEY_FADE = 280, KEY_IN = 110;
+const keys = { text: '', at: 0, born: 0 };
+const FONT = 'system-ui, -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif';
 
 // cámara virtual: centro (cx, cy) y zoom z, con resortes críticamente amortiguados
 const C = { z: 1, cx: 0, cy: 0, vz: 0, vcx: 0, vcy: 0, tz: 1, tcx: 0, tcy: 0 };
@@ -114,13 +121,13 @@ function step(now) {
 // solo la captura y la máscara encima; un clip redondeado por frame bajaba a ~37 fps en 1440².
 let plate = null, plateKey = '';
 function plateFor(r, rad) {
-  const key = `${W}x${H}:${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}:${bg}`;
+  const key = `${W}x${H}:${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}:${bgImg ? 'img' : bg}`;
   if (plate && key === plateKey) return plate;
   plate?.close?.();
   plate = new OffscreenCanvas(W, H);
   const c = plate.getContext('2d');
-  c.fillStyle = bg;
-  c.fillRect(0, 0, W, H);
+  if (bgImg) c.drawImage(bgImg, 0, 0, W, H);
+  else { c.fillStyle = bg; c.fillRect(0, 0, W, H); }
   c.shadowColor = 'rgba(0, 0, 0, .28)';
   c.shadowBlur = r.w * 0.08;
   c.shadowOffsetY = r.w * 0.03;
@@ -136,6 +143,47 @@ function plateFor(r, rad) {
   plate = plate.transferToImageBitmap();
   plateKey = key;
   return plate;
+}
+
+// Fondo desenfocado: el contenido reducido a 1/8 con desenfoque y vuelto a ampliar (bilineal).
+// Cuesta lo mismo que dibujar una miniatura; un blur a tamaño completo por frame sería caro.
+let blurCv = null, blurCtx = null;
+function drawBlurBg(q) {
+  const bw = Math.max(8, Math.round(W / 8)), bh = Math.max(8, Math.round(H / 8));
+  if (!blurCv) {
+    blurCv = new OffscreenCanvas(bw, bh);
+    blurCtx = blurCv.getContext('2d', { alpha: false });
+    blurCtx.filter = 'blur(9px) saturate(1.35) brightness(.94)';
+    blurCtx.imageSmoothingQuality = 'low';
+  }
+  // cubre el lienzo manteniendo la proporción de la pantalla; el borde se estira un poco para que el desenfoque no oscurezca las orillas
+  const k = Math.max(bw / q.sw, bh / q.sh) * 1.3;
+  const dw = q.sw * k, dh = q.sh * k;
+  blurCtx.drawImage(src, q.sx, q.sy, q.sw, q.sh, (bw - dw) / 2, (bh - dh) / 2, dw, dh);
+  smooth('low', () => ctx.drawImage(blurCv, 0, 0, W, H));
+}
+
+// Solo la sombra de la pantalla (hueco transparente), para dibujar sobre el fondo desenfocado
+let shade = null, shadeKey = '';
+function shadeFor(r, rad) {
+  const key = `${W}x${H}:${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}`;
+  if (shade && key === shadeKey) return shade;
+  shade?.close?.();
+  const c0 = new OffscreenCanvas(W, H);
+  const c = c0.getContext('2d');
+  c.shadowColor = 'rgba(0, 0, 0, .32)';
+  c.shadowBlur = r.w * 0.08;
+  c.shadowOffsetY = r.w * 0.03;
+  c.beginPath();
+  c.roundRect(r.x, r.y, r.w, r.h, rad);
+  c.fillStyle = '#000';
+  c.fill();
+  c.shadowColor = 'transparent';
+  c.globalCompositeOperation = 'destination-out';
+  c.fill();
+  shade = c0.transferToImageBitmap();
+  shadeKey = key;
+  return shade;
 }
 
 // Sombra de la burbuja como sprite, rehecho solo si cambia el tamaño
@@ -158,22 +206,81 @@ function haloFor(D) {
   return halo;
 }
 
-function draw() {
+function draw(now) {
   const r = layout();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (!round) { ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); } // con máscara, ella ya cubre el fondo
   const z = C.z;
+  // todo bajo la cámara virtual: con zoom, el fondo se acerca junto con el dispositivo
   ctx.setTransform(z, 0, 0, z, W / 2 - C.cx * z, H / 2 - C.cy * z);
-  const q = srcRect();
-  ctx.drawImage(src, q.sx, q.sy, q.sw, q.sh, r.x, r.y, r.w, r.h);
-  if (round) {
-    // la máscara es suave (fondo, sombra): bilineal basta; bicúbico sobre 1440² con zoom costaba ~20 ms por frame
-    ctx.imageSmoothingQuality = 'low';
-    ctx.drawImage(plateFor(r, r.w * round), 0, 0);
-    ctx.imageSmoothingQuality = 'high';
-  }
+  if (blurBg && round) drawOverBlur(r);
+  else drawOverPlate(r);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (bubble.on && cam) drawBubble();
+  if (keys.text) drawKeys(now);
+}
+
+// Fondo sólido o pintado; en «solo pantalla» la máscara (fondo + sombra + esquinas) va encima
+function drawOverPlate(r) {
+  const q = srcRect();
+  if (!round) {
+    if (bgImg) smooth('low', () => ctx.drawImage(bgImg, 0, 0, W, H));
+    else { ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); }
+  }
+  ctx.drawImage(src, q.sx, q.sy, q.sw, q.sh, r.x, r.y, r.w, r.h);
+  // la máscara es suave (fondo, sombra): bilineal basta; bicúbico sobre 1440² con zoom costaba ~20 ms por frame
+  if (round) smooth('low', () => ctx.drawImage(plateFor(r, r.w * round), 0, 0));
+}
+
+// Fondo vivo desenfocado: no cabe en una máscara fija, así que la pantalla se recorta con un clip
+function drawOverBlur(r) {
+  const q = srcRect();
+  drawBlurBg(q);
+  smooth('low', () => ctx.drawImage(shadeFor(r, r.w * round), 0, 0));
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(r.x, r.y, r.w, r.h, r.w * round);
+  ctx.clip();
+  ctx.drawImage(src, q.sx, q.sy, q.sw, q.sh, r.x, r.y, r.w, r.h);
+  ctx.restore();
+}
+
+function smooth(q, fn) {
+  ctx.imageSmoothingQuality = q;
+  fn();
+  ctx.imageSmoothingQuality = 'high';
+}
+
+function keyAlpha(now) {
+  const age = now - keys.at;
+  if (age >= KEY_HOLD + KEY_FADE) return 0;
+  const fin = Math.min(1, (now - keys.born) / KEY_IN);
+  const out = age < KEY_HOLD ? 1 : 1 - (age - KEY_HOLD) / KEY_FADE;
+  const e = (t) => t * t * (3 - 2 * t); // suave en ambos extremos
+  return e(fin) * e(Math.max(0, out));
+}
+
+// Geometría compartida con la vista previa de la página (mismas proporciones)
+function drawKeys(now) {
+  const a = keyAlpha(now);
+  if (a <= 0) { keys.text = ''; return; }
+  const m = Math.min(W, H);
+  const fs = Math.round(m * 0.034);
+  ctx.font = `600 ${fs}px ${FONT}`;
+  const tw = ctx.measureText(keys.text).width;
+  const ph = Math.round(fs * 2.1), pw = Math.round(tw + fs * 1.7);
+  const x = Math.round((W - pw) / 2), y = Math.round(H - m * 0.06 - ph);
+  ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(28, 28, 30, .84)';
+  ctx.beginPath();
+  ctx.roundRect(x, y, pw, ph, ph * 0.3);
+  ctx.fill();
+  ctx.lineWidth = Math.max(1, m * 0.0012);
+  ctx.strokeStyle = 'rgba(255, 255, 255, .14)';
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(keys.text, W / 2, y + ph / 2 + fs * 0.03);
+  ctx.globalAlpha = 1;
 }
 
 function drawBubble() {
@@ -208,7 +315,7 @@ async function emit(now) {
   inflight++;
   dirty = false;
   try {
-    draw();
+    draw(now);
     const f = new VideoFrame(canvas, { timestamp: Math.round(performance.now() * 1000) });
     try { await writer.write(f); } finally { f.close(); }
   } catch {}
@@ -219,6 +326,8 @@ const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame 
 function loop(now) {
   if (stopped) return;
   if (canvas) step(now);
+  // mientras las teclas aparecen o se desvanecen, cada frame cambia
+  if (keys.text) { const age = now - keys.at; if (now - keys.born < KEY_IN + 20 || age > KEY_HOLD - 20) dirty = true; }
   emit(now);
   raf(loop);
 }
@@ -240,6 +349,8 @@ onmessage = (e) => {
     round = m.round || 0;
     crop = m.crop || null;
     bg = m.bg || bg;
+    bgImg = m.bgImg || null;
+    blurBg = !!m.blur;
     zoomLevel = m.zoom || 1;
     margin = m.margin || margin;
     if (m.bubble) bubble = { ...bubble, ...m.bubble };
@@ -249,12 +360,18 @@ onmessage = (e) => {
     raf(loop);
   } else if (m.type === 'focus') {
     focus(m);
+  } else if (m.type === 'keys') {
+    const now = performance.now();
+    if (!keys.text || now - keys.at > KEY_HOLD + KEY_FADE) keys.born = now;
+    keys.text = m.text;
+    keys.at = now;
+    dirty = true;
   } else if (m.type === 'bubble') {
     bubble = { ...bubble, ...m.bubble };
     dirty = true;
   } else if (m.type === 'stop') {
     stopped = true;
-    src?.close(); cam?.close();
+    src?.close(); cam?.close(); bgImg?.close();
     writer?.close().catch(() => {});
     close();
   }

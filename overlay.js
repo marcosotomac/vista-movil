@@ -1,25 +1,9 @@
 // Capa de diseño: una imagen (export de Figma, Sketch…) encima de la pantalla para comparar
 // píxel a píxel. Se ajusta al ancho, sigue el scroll de la página y tiene modo diferencia.
 // Se guarda por dispositivo en IndexedDB (las imágenes pueden pesar varios MB).
-import { $, el, openPopover, toast } from './ui.js';
+import { $, el, openPopover, toast, idbStore } from './ui.js';
 
-const DB = 'vm-overlays';
-let dbp = null;
-const db = () => (dbp ||= new Promise((res, rej) => {
-  const r = indexedDB.open(DB, 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('o');
-  r.onsuccess = () => res(r.result);
-  r.onerror = () => rej(r.error);
-}));
-const idb = async (mode, fn) => {
-  const d = await db();
-  return new Promise((res, rej) => {
-    const tx = d.transaction('o', mode);
-    const q = fn(tx.objectStore('o'));
-    tx.oncomplete = () => res(q?.result);
-    tx.onerror = () => rej(tx.error);
-  });
-};
+const idb = idbStore('vm-overlays'); // una imagen por dispositivo
 
 let ctx = null;  // { panes, frameOf(p), modeFull() }
 let current = null; // dispositivo con el popover abierto
