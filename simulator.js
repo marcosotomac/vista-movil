@@ -1307,12 +1307,17 @@ async function startRecording(spec) {
 async function beginRecording(spec) {
   const o = spec.opts || recOpts();
   closePopovers();
-  // Solo pantalla: el marco se oculta antes de iniciar la captura (como una grabación de iOS).
-  // Si el layout cambia con la captura ya activa, Chromium dimensiona mal los iframes de otro origen.
-  const bare = spec.kind === 'screen' ? spec.pane : null;
+  // Solo pantalla: con compositor recortamos directamente a .screen sin tocar dimensiones ni el marco
+  // (evita que Chromium desescale los iframes de otro origen). Sin compositor, ocultamos el marco antes.
+  const cropScreen = spec.kind === 'screen' && canCompose;
+  const bare = spec.kind === 'screen' && !cropScreen ? spec.pane : null;
   const prevFrozen = bare?.frozenScale || 0;
+  if (cropScreen) spec.pane.device.classList.add('rec-screen-only');
   if (bare) { bare.frozenScale = bare.scale; bare.bare = true; render(bare); }
-  const unbare = () => { if (bare) { bare.bare = false; bare.frozenScale = prevFrozen; render(bare); } };
+  const unbare = () => {
+    if (cropScreen) spec.pane.device.classList.remove('rec-screen-only');
+    if (bare) { bare.bare = false; bare.frozenScale = prevFrozen; render(bare); }
+  };
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
@@ -1370,12 +1375,10 @@ async function beginRecording(spec) {
   target.classList.add('rec-target');
   rehost(); // el dibujo en vivo pasa al elemento grabado
   // Solo pantalla con compositor: se captura con margen (como el dispositivo) y el worker recorta
-  // la pantalla. Una captura ajustada al borde hace que Chromium cambie el DPR de la pestaña
-  // (2 → 2.0000000298) y los iframes de otro origen se maquetan más anchos (402 → 503 px).
-  const cropScreen = bare && canCompose;
+  // la pantalla sin cambiar dimensiones del DOM (evita que Chromium maquete iframes más anchos: 402 → 503 px).
   const cropDevice = tilt > 0 && spec.kind === 'device' && canCompose;
-  if (bare && !cropScreen) target.classList.add('rec-tight');
-  rec.view = cropScreen ? bare.screen : cropDevice ? spec.pane.device : target;
+  if (bare) target.classList.add('rec-tight');
+  rec.view = cropScreen ? spec.pane.screen : cropDevice ? spec.pane.device : target;
   if (spec.kind === 'all') document.body.classList.add('rec-all');
   track.addEventListener('ended', stopRecording);
 
@@ -1413,9 +1416,8 @@ async function beginRecording(spec) {
     rec.gen = gen;
     placeRecUi(true);
     worker.onmessage = (e) => { if (e.data.type === 'size' && rec) { rec.size = [e.data.W, e.data.H]; placeRecUi(); } };
-    const tr = target.getBoundingClientRect(), vr = rec.view.getBoundingClientRect();
-    const crop = rec.view === target ? null
-      : { x: (vr.left - tr.left) / tr.width, y: (vr.top - tr.top) / tr.height, w: vr.width / tr.width, h: vr.height / tr.height };
+    const crop = computeRecCrop();
+    rec.crop = crop;
     const devRad = cropDevice ? (parseFloat(getComputedStyle(spec.pane.device).borderRadius) || 44) / Math.max(1, spec.pane.device.offsetWidth) : 0;
     worker.postMessage({
       type: 'init', src: proc.readable, crop, out: gen.writable, cam: camReadable,
@@ -1449,29 +1451,82 @@ async function beginRecording(spec) {
   mr.start(500); // un fotograma clave por fragmento: recortes rápidos y precisos
   rec.mr = mr;
   rec.t0 = performance.now();
-  rec.timer = setInterval(updateRecUi, 250);
+  rec.timer = setInterval(() => { sampleMicActivity(); updateRecUi(); }, 250);
   updateRecUi();
   spec.onStarted?.();
 }
 
-// Audio de la página + micrófono en una sola pista
+// Audio de la página + micrófono con limitador suave para evitar saturación; además monitorea voz del mic
 function mixAudio(tab, mic) {
   if (!mic) return tab ? [tab] : [];
-  if (!tab) return [mic];
-  const ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
-  const dest = ctx.createMediaStreamDestination();
-  ctx.createMediaStreamSource(new MediaStream([tab])).connect(dest);
-  ctx.createMediaStreamSource(new MediaStream([mic])).connect(dest);
+  let ctx = null;
+  let tracks = [];
+  if (tab) {
+    ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
+    const dest = ctx.createMediaStreamDestination();
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -2;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.08;
+    limiter.connect(dest);
+    ctx.createMediaStreamSource(new MediaStream([tab])).connect(limiter);
+    const micSrc = ctx.createMediaStreamSource(new MediaStream([mic]));
+    micSrc.connect(limiter);
+    attachMicAnalyser(ctx, micSrc);
+    tracks = dest.stream.getAudioTracks();
+    rec.mixedTracks = tracks;
+  } else {
+    try {
+      ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
+      attachMicAnalyser(ctx, ctx.createMediaStreamSource(new MediaStream([mic])));
+    } catch {}
+    tracks = [mic];
+  }
   rec.audioCtx = ctx;
-  return dest.stream.getAudioTracks();
+  return tracks;
+}
+
+function attachMicAnalyser(ctx, srcNode) {
+  try {
+    const an = ctx.createAnalyser();
+    an.fftSize = 256;
+    srcNode.connect(an);
+    rec.micAnalyser = an;
+    rec.micBuf = new Float32Array(an.fftSize);
+  } catch {}
+}
+
+// Detecta narración en el micrófono para que el modo 4× no acelere ni silencie explicaciones habladas
+function sampleMicActivity() {
+  if (!rec?.mr || rec.paused || !rec.micAnalyser || !rec.micBuf) return;
+  rec.micAnalyser.getFloatTimeDomainData(rec.micBuf);
+  let sum = 0;
+  for (let i = 0; i < rec.micBuf.length; i++) sum += rec.micBuf[i] * rec.micBuf[i];
+  const rms = Math.sqrt(sum / rec.micBuf.length);
+  if (rms > 0.012) logAct();
+}
+
+function computeRecCrop() {
+  if (!rec || rec.view === rec.target) return null;
+  const tr = rec.target.getBoundingClientRect(), vr = rec.view.getBoundingClientRect();
+  if (!tr.width || !tr.height) return null;
+  return { x: (vr.left - tr.left) / tr.width, y: (vr.top - tr.top) / tr.height, w: vr.width / tr.width, h: vr.height / tr.height };
+}
+
+function cropChanged(a, b) {
+  if (!a && !b) return false;
+  if (!a || !b) return true;
+  return Math.abs(a.x - b.x) > 0.0005 || Math.abs(a.y - b.y) > 0.0005 || Math.abs(a.w - b.w) > 0.0005 || Math.abs(a.h - b.h) > 0.0005;
 }
 
 // Toques → cámara virtual del compositor (coordenadas normalizadas de la captura)
 function feedFocus(p, x, y, down) {
   const was = !!p.ptrDown;
   p.ptrDown = down;
-  // solo el dispositivo que se graba mueve la cámara (en «Todos», cualquiera)
-  if (!rec?.worker || (rec.spec.kind !== 'all' && p !== rec.spec.pane)) return;
+  // solo el dispositivo que se graba mueve la cámara (en «Todos», cualquiera); en pausa se ignora
+  if (!rec?.worker || rec.paused || (rec.spec.kind !== 'all' && p !== rec.spec.pane)) return;
   const phase = down && !was ? 'down' : down ? 'move' : was ? 'up' : (rec.fmt && +rec.opts.tilt > 0 ? 'hover' : null);
   if (!phase) return;
   if (phase === 'hover') {
@@ -1495,7 +1550,7 @@ function feedFocus(p, x, y, down) {
 /* Teclas en pantalla: el compositor las dibuja en el video; aquí, la misma píldora sobre la guía */
 let keyTimer = 0;
 const keyHud = createKeyHud((text) => {
-  if (!rec?.worker) return;
+  if (!rec?.worker || rec.paused) return;
   rec.worker.postMessage({ type: 'keys', text });
   const k = $('#keyhud');
   k.textContent = text;
@@ -1550,6 +1605,15 @@ function placeRecUi(first = false) {
   }
   placeBubble();
   syncBubble(); // el ajuste a los bordes también llega al video
+  // si cambió la geometría del contenedor durante la grabación, resincronizar el recorte del compositor
+  if (!first) {
+    const crop = computeRecCrop();
+    if (cropChanged(rec.crop, crop)) {
+      rec.crop = crop;
+      rec.worker.postMessage({ type: 'crop', crop });
+      for (const p of panes) p.focusGeo = null;
+    }
+  }
 }
 
 function clampBubble() {
@@ -1586,11 +1650,12 @@ function initBubble() {
     e.preventDefault();
     el.setPointerCapture(e.pointerId);
     el.classList.add('drag');
-    const b = rec.box;
-    const ox = e.clientX - (b.left + rec.bubble.x * b.width), oy = e.clientY - (b.top + rec.bubble.y * b.height);
+    const b0 = rec.box;
+    const ox = e.clientX - (b0.left + rec.bubble.x * b0.width), oy = e.clientY - (b0.top + rec.bubble.y * b0.height);
     let raf = 0;
     el.onpointermove = (ev) => {
-      if (!rec) return;
+      if (!rec?.box) return;
+      const b = rec.box;
       rec.bubble.x = (ev.clientX - ox - b.left) / b.width;
       rec.bubble.y = (ev.clientY - oy - b.top) / b.height;
       placeBubble();
@@ -1604,8 +1669,8 @@ function initBubble() {
     rec.bubble.d = Math.min(0.45, Math.max(0.12, rec.bubble.d * Math.exp(-e.deltaY * 0.0025)));
     placeBubble();
     syncBubble();
-    clearTimeout(ed.wheelT);
-    ed.wheelT = setTimeout(() => syncBubble(true), 300);
+    clearTimeout(rec.wheelT);
+    rec.wheelT = setTimeout(() => syncBubble(true), 300);
   }, { passive: false });
 }
 
@@ -1661,8 +1726,10 @@ function logAct() {
 
 // M durante la grabación: marcador para cortar o saltar después
 function addRecMark() {
-  if (!rec?.mr) return;
-  rec.marks.push(recNow());
+  if (!rec?.mr || rec.paused) return;
+  const t = recNow();
+  if (Math.abs(t - (rec.marks.at(-1) ?? -1)) < 0.05) return;
+  rec.marks.push(t);
   const pill = $('#recpill');
   pill.classList.remove('marked');
   void pill.offsetWidth;
@@ -1679,19 +1746,35 @@ function stopRecording() {
 
 function togglePause() {
   if (!rec?.mr || rec.mr.state === 'inactive') return;
-  if (rec.paused) { rec.mr.resume(); rec.t0 = performance.now(); }
-  else { rec.mr.pause(); rec.elapsed += performance.now() - rec.t0; }
-  rec.paused = !rec.paused;
+  if (rec.paused) {
+    rec.paused = false;
+    rec.t0 = performance.now();
+    rec.worker?.postMessage({ type: 'resume' });
+    rec.audioCtx?.resume().catch(() => {});
+    rec.mr.resume();
+  } else {
+    rec.mr.pause();
+    rec.elapsed += performance.now() - rec.t0;
+    rec.paused = true;
+    rec.worker?.postMessage({ type: 'pause' });
+    rec.audioCtx?.suspend().catch(() => {});
+    clearTimeout(keyTimer);
+    $('#keyhud').classList.remove('on');
+    keyHud.reset();
+  }
   updateRecUi();
 }
 
 function cleanupRecording() {
   if (!rec) return;
   clearInterval(rec.timer);
+  clearTimeout(rec.wheelT);
   rec.stream.getTracks().forEach((t) => t.stop());
   rec.media?.getTracks().forEach((t) => t.stop());
+  rec.mixedTracks?.forEach((t) => t.stop());
   rec.gen?.stop();
-  rec.worker?.postMessage({ type: 'stop' });
+  const w = rec.worker;
+  if (w) { w.postMessage({ type: 'stop' }); setTimeout(() => w.terminate(), 500); }
   rec.audioCtx?.close().catch(() => {});
   $('#recframe').hidden = true;
   clearTimeout(keyTimer);
@@ -1701,6 +1784,7 @@ function cleanupRecording() {
   bubble.hidden = true;
   $('video', bubble).srcObject = null;
   rec.target.classList.remove('rec-target', 'rec-tight');
+  rec.spec.pane?.device?.classList.remove('rec-screen-only');
   const bare = rec.spec.pane?.bare;
   if (bare) { rec.spec.pane.bare = false; rec.spec.pane.frozenScale = rec.prevFrozen || 0; }
   rec.target.style.removeProperty('--rec-bg');
@@ -1739,12 +1823,14 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
   const o = recOpts();
   const kind = o.kind === 'screen' ? 'screen' : 'device';
   const spec = { kind, pane, opts: o };
-  const bare = kind === 'screen' ? pane : null;
+  const cropScreen = kind === 'screen' && canCompose;
+  const bare = kind === 'screen' && !cropScreen ? pane : null;
   const prevFrozen = bare?.frozenScale || 0;
   const target = recTarget(spec);
   const track = stream.getVideoTracks()[0].clone();
   const audioTrack = stream.getAudioTracks()[0]?.clone() || null;
   try {
+    if (cropScreen) pane.device.classList.add('rec-screen-only');
     if (bare) { bare.frozenScale = bare.scale; bare.bare = true; render(bare); }
     const wrapStream = new MediaStream([track, ...(audioTrack ? [audioTrack] : [])]);
     const fmt = canCompose ? FORMATS[o.format] : null;
@@ -1761,10 +1847,9 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
     rec.bgColor = recBg;
     target.style.setProperty('--rec-bg', recBg);
     target.classList.add('rec-target');
-    const cropScreen = bare && canCompose;
     const cropDevice = tilt > 0 && kind === 'device' && canCompose;
-    if (bare && !cropScreen) target.classList.add('rec-tight');
-    rec.view = cropScreen ? bare.screen : cropDevice ? pane.device : target;
+    if (bare) target.classList.add('rec-tight');
+    rec.view = cropScreen ? pane.screen : cropDevice ? pane.device : target;
 
     await nextFrame();
     let captured = !!scoped;
@@ -1788,9 +1873,8 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
       rec.gen = gen;
       placeRecUi(true);
       worker.onmessage = (e) => { if (e.data.type === 'size' && rec) { rec.size = [e.data.W, e.data.H]; placeRecUi(); } };
-      const tr = target.getBoundingClientRect(), vr = rec.view.getBoundingClientRect();
-      const crop = rec.view === target ? null
-        : { x: (vr.left - tr.left) / tr.width, y: (vr.top - tr.top) / tr.height, w: vr.width / tr.width, h: vr.height / tr.height };
+      const crop = computeRecCrop();
+      rec.crop = crop;
       const devRad = cropDevice ? (parseFloat(getComputedStyle(pane.device).borderRadius) || 44) / Math.max(1, pane.device.offsetWidth) : 0;
       worker.postMessage({
         type: 'init', src: proc.readable, crop, out: gen.writable, cam: null,
@@ -1869,6 +1953,7 @@ function openEditor({ parsed, full, name, marks = [], acts = [] }) {
   const v = $('video', card);
   stopGif();
   stopRender();
+  clearTimeout(ed.thumbsT);
   ed.pendingSeek = null;
   if (ed.url) URL.revokeObjectURL(ed.url);
   if (ed.cut?.url) URL.revokeObjectURL(ed.cut.url);
@@ -1930,6 +2015,7 @@ function closeEditor() {
   if (!ed.open) return;
   ed.open = false;
   ed.token++;
+  clearTimeout(ed.thumbsT);
   cancelAnimationFrame(ed.raf);
   stopGif();
   stopRender();
@@ -2115,17 +2201,20 @@ function toggleSpeed() {
   markDirty();
 }
 
-// Miniaturas de la tira: se dibujan una a una sin bloquear
+// Miniaturas de la tira: se dibujan una a una sin bloquear y cubren el ancho exacto sin recortes
 async function thumbs(token) {
   const cv = $('#recdone .rd-strip');
   const r = cv.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  ed.thumbsW = r.width;
   const k = devicePixelRatio || 1;
-  cv.width = Math.round(r.width * k);
-  cv.height = Math.round(r.height * k);
+  cv.width = Math.max(1, Math.round(r.width * k));
+  cv.height = Math.max(1, Math.round(r.height * k));
   const g = cv.getContext('2d');
   const t = videoTrackOf(ed.parsed);
   const tw = (r.height * t.width) / t.height;
-  const n = Math.max(1, Math.ceil(r.width / tw));
+  const n = Math.max(1, Math.round(r.width / tw));
+  const cellW = cv.width / n;
   const v = document.createElement('video');
   v.muted = true;
   v.preload = 'auto';
@@ -2136,7 +2225,9 @@ async function thumbs(token) {
     v.currentTime = Math.min(ed.dur - 0.05, ((i + 0.5) * ed.dur) / n);
     await new Promise((res) => { v.onseeked = res; setTimeout(res, 800); });
     if (token !== ed.token) break;
-    g.drawImage(v, Math.round(i * tw * k), 0, Math.ceil(tw * k), cv.height);
+    const x0 = Math.round(i * cellW);
+    const x1 = Math.round((i + 1) * cellW);
+    g.drawImage(v, x0, 0, Math.max(1, x1 - x0), cv.height);
   }
   v.removeAttribute('src');
   v.load();
@@ -2152,7 +2243,16 @@ function edLoop() {
   // ancho de la tira medido fuera del bucle: el rAF solo escribe, nunca fuerza layout
   if (!ed.ro) {
     ed.trimW = trim.clientWidth;
-    ed.ro = new ResizeObserver(([e]) => { ed.trimW = e.contentRect.width; if (ed.open) renderTimeline(); });
+    ed.ro = new ResizeObserver(([e]) => {
+      ed.trimW = e.contentRect.width;
+      if (!ed.open) return;
+      renderTimeline();
+      if (Math.abs(ed.trimW - (ed.thumbsW || 0)) > 12) {
+        clearTimeout(ed.thumbsT);
+        const tok = ed.token;
+        ed.thumbsT = setTimeout(() => { if (ed.open && tok === ed.token) thumbs(tok); }, 140);
+      }
+    });
     ed.ro.observe(trim);
   }
   let wasPaused = null;
@@ -2218,13 +2318,17 @@ function togglePlay() {
   } else v.pause();
 }
 
-// El video con el recorte simple (sin cortes ni aceleración: instantáneo y sin recodificar)
+// El video con el recorte simple (incluidos cortes pegados a A o B: instantáneo y sin recodificar)
 function editedBlob() {
-  if (ed.a <= 0.0005 && ed.b >= 0.9995) return ed.full;
-  if (ed.cut?.a === ed.a && ed.cut?.b === ed.b) return ed.cut.blob;
-  const blob = new Blob([writeMp4(ed.parsed, ed.a * ed.dur, ed.b * ed.dur)], { type: 'video/mp4' });
+  const segs = edSegs();
+  const s0 = segs[0]?.s0 ?? ed.a * ed.dur;
+  const s1 = segs[0]?.s1 ?? ed.b * ed.dur;
+  if (s0 <= ed.dur * 0.0005 && s1 >= ed.dur * 0.9995) return ed.full;
+  const key = `${s0.toFixed(4)}:${s1.toFixed(4)}`;
+  if (ed.cut?.key === key) return ed.cut.blob;
+  const blob = new Blob([writeMp4(ed.parsed, s0, s1)], { type: 'video/mp4' });
   if (ed.cut?.url) URL.revokeObjectURL(ed.cut.url);
-  ed.cut = { a: ed.a, b: ed.b, blob, url: null };
+  ed.cut = { key, blob, url: null };
   return blob;
 }
 
@@ -2342,7 +2446,11 @@ function shareMenu(anchor) {
   const key = edKey();
   const shareVideo = async () => {
     if (!needsRender(segs, ed.zooms)) { shareFiles([new File([editedBlob()], ed.name, { type: 'video/mp4' })]); return; }
-    if (ed.rendered?.key === key) { shareFiles([new File([ed.rendered.blob], ed.name, { type: 'video/mp4' })]); return; }
+    if (ed.rendered?.key === key) {
+      if (ed.rendered.audioDropped) toast('Video sin audio (el códec de audio no se pudo recodificar)', 4200);
+      shareFiles([new File([ed.rendered.blob], ed.name, { type: 'video/mp4' })]);
+      return;
+    }
     const saveBtn = $('#recdone [data-a="save"]');
     const token = ed.token;
     const rev = ed.rev || 0;
@@ -2354,6 +2462,7 @@ function shareMenu(anchor) {
       saveBtn.disabled = false;
       saveBtn.textContent = 'Guardar video';
       if (rev !== ed.rev) return;
+      if (r.audioDropped) toast('Video sin audio (el códec de audio no se pudo recodificar)', 4200);
       try { await navigator.share({ files: [new File([r.blob], ed.name, { type: 'video/mp4' })] }); }
       catch (err) {
         if (err?.name === 'NotAllowedError') toast('Video listo: pulsa Compartir de nuevo');
@@ -2419,7 +2528,7 @@ async function exportGif(btn) {
   btn.disabled = true;
   btn.textContent = 'GIF 0 %';
   let srcParsed = ed.parsed;
-  let a = ed.a * ed.dur, b = ed.b * ed.dur;
+  let a = segs[0].s0, b = segs[0].s1;
   let pBase = 0, pSpan = 1;
   if (needsRender(segs, ed.zooms)) {
     pBase = 0.4; pSpan = 0.6;
@@ -2459,6 +2568,8 @@ async function exportGif(btn) {
     stopGif();
     btn.disabled = false;
     btn.textContent = 'GIF';
+    if (token !== ed.token || !ed.open) return;
+    if (rev !== ed.rev) { toast('La edición cambió: pulsa GIF de nuevo'); return; }
     if (err) { toast('No se pudo crear el GIF: ' + err); return; }
     download(blob, name);
     ed.gif = { blob, name, key };
@@ -2588,6 +2699,16 @@ function initEditor() {
       else if (mode === 'a' || mode === 'b') v.play().catch(() => {});
     };
   });
+  // Si el navegador alcanza el final antes del siguiente rAF, reiniciar bucle desde el primer tramo
+  v.addEventListener('ended', () => {
+    if (!ed.open || ed.scrub) return;
+    const segs = edSegs();
+    if (!segs.length) return;
+    v.currentTime = segs[0].s0;
+    v.playbackRate = segs[0].speed;
+    v.muted = segs[0].speed !== 1;
+    v.play().catch(() => {});
+  });
   // arrastrar el video (con su recorte o edición) a Finder, Mensajes, Slack…
   v.addEventListener('dragstart', (e) => {
     if (!ed.open) { e.preventDefault(); return; }
@@ -2595,8 +2716,14 @@ function initEditor() {
     if (!u) {
       e.preventDefault();
       toast('Preparando video editado…');
-      ensureRendered().then(() => { if (ed.open) toast('Video editado listo para arrastrar'); }).catch(() => {});
+      ensureRendered().then((r) => {
+        if (!ed.open) return;
+        toast(r.audioDropped ? 'Video listo sin audio (códec no compatible) · arrastra de nuevo' : 'Video editado listo para arrastrar', r.audioDropped ? 4200 : 2200);
+      }).catch(() => {});
       return;
+    }
+    if (ed.rendered?.key === edKey() && ed.rendered.audioDropped) {
+      toast('Video sin audio (el códec de audio no se pudo recodificar)', 4200);
     }
     try {
       e.dataTransfer.setData('DownloadURL', `video/mp4:${ed.name}:${new URL(u, location.href).href}`);

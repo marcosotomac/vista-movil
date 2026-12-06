@@ -128,6 +128,8 @@ select:focus-visible { box-shadow: 0 0 0 3px var(--ring); }
 .rec-target .grip { display: none; }
 .sizer.rec-target.rec-tight { padding: 0; margin: 0; }
 .rec-tight .device.noframe { box-shadow: none; }
+.device.rec-screen-only .cutout { display: none !important; }
+.device.rec-screen-only .screen { border-radius: 0 !important; }
 body.rec-all .pane-bar { visibility: hidden; }
 
 /* indicador de toques (como en las grabaciones de iOS) */
