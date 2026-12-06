@@ -1,0 +1,14 @@
+# Changelog
+
+Todos los cambios notables de **Vista Móvil** se documentan en este archivo.
+El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Versionado Semántico](https://semver.org/lang/es/).
+
+## [1.0.0] — 2026-12-06
+
+### Añadido
+- **Simulador móvil multi-panel (MV3):** catálogo de dispositivos iOS, Android, iPad, tamaño personalizado e iPhone Duo plegable (abierto, cerrado y semiabierto), teclados virtuales nativos claro/oscuro, simulador Push (iOS 18 / Android 15), geolocalización, idioma/zona horaria, daltonismo, modo presentación y paleta `⌘K`.
+- **Estudio de grabación 60 fps tipo Recordly:** compositor en Web Worker con WebGL2 3D, antialiasing SDF completo en esquinas y lados rectos, zoom automático proyectado a resolución nativa, cadencia bloqueada en fase para monitores de 60–240 Hz, fondos de estudio/imagen/blur vivo, burbuja de cámara, HUD de teclas, pausa/reanudación con reloj virtual, mezcla de audio con limitador y protección de voz ante 4×.
+- **Editor de video integrado:** remux MP4 sin pérdida con preservación de discontinuidades `tfdt`, cortes A/B e intermedios, aceleración 4× de pausas, keyframes de zoom suave, recodificación H.264 + AAC por WebCodecs, exportación a GIF, extracción de fotograma PNG y compartir / arrastrar directo.
+- **Herramientas de QA y diseño:** Inspector estilo Figma Dev Mode, modo X-Ray reactivo a SPAs, privacidad/blur automático, estudio de capturas HD, captura de página completa, cortina Antes/Después y anotación en vivo.
+- **Automatización:** tomas repetibles multi-página con enmascarado de contraseñas, exportación a Playwright `.spec.ts` / JSON y grabación en lote multi-dispositivo/tema/idioma con una sola autorización de captura.
+- **Infraestructura del repositorio:** scripts de verificación y empaquetado sin dependencias (`scripts/verify.mjs`, `scripts/package.mjs`), CI/Release con GitHub Actions, plantillas de issues/PR y guía `AGENTS.md`.
