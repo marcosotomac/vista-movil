@@ -202,37 +202,72 @@ export function writeMp4(parsed, start = 0, end = Infinity) {
     while (j < s.length && s[j].dts < b) j++;
     const picked = s.slice(i, j).map((x) => ({ ...x }));
     if (!picked.length) continue;
+    if (t.handler === 'vide') {
+      // en video VFR o con saltos de tfdt, cada fotograma permanece visible hasta el siguiente dts
+      for (let k = 0; k < picked.length - 1; k++) {
+        const delta = picked[k + 1].dts - picked[k].dts;
+        if (delta > 0) picked[k].dur = delta;
+      }
+    }
     // ninguna muestra con duración 0: dos fotogramas con el mismo tiempo confunden a algunos reproductores
     for (let k = 0; k < picked.length; k++) {
       if (picked[k].dur > 0) continue;
       const prev = picked[k - 1];
       if (prev && prev.dur > 1) { prev.dur--; picked[k].dur = 1; } else picked[k].dur = 1;
     }
-    tracks.push({
-      t, picked,
-      mediaTime: Math.round(a - picked[0].dts),
-      empty: Math.round(((a - want) / t.timescale) * MOVIE_TS),
-      segment: Math.round(((b - a) / t.timescale) * MOVIE_TS),
-    });
+    // Construir lista de ediciones (elst): en audio, cualquier hueco de tfdt se preserva con ediciones vacías
+    const edits = [];
+    if (t.handler === 'soun') {
+      let runStart = 0, mediaOff = 0, cursor = want;
+      for (let k = 0; k < picked.length; k++) {
+        const cur = picked[k], next = picked[k + 1];
+        const gap = next ? next.dts - (cur.dts + cur.dur) : 0;
+        const split = !next || gap > Math.max(1, cur.dur * 0.5);
+        if (!split) continue;
+        const rStartDts = picked[runStart].dts;
+        const rEndDts = cur.dts + cur.dur;
+        const ra = Math.max(a, rStartDts);
+        const rb = Math.min(b, rEndDts);
+        if (rb > ra) {
+          const empty = Math.round(((ra - cursor) / t.timescale) * MOVIE_TS);
+          if (empty > 0) edits.push([empty, -1]);
+          const seg = Math.round(((rb - ra) / t.timescale) * MOVIE_TS);
+          if (seg > 0) edits.push([seg, Math.max(0, Math.round(mediaOff + (ra - rStartDts)))]);
+          cursor = rb;
+        }
+        for (let m = runStart; m <= k; m++) mediaOff += picked[m].dur;
+        runStart = k + 1;
+      }
+    } else {
+      const empty = Math.round(((a - want) / t.timescale) * MOVIE_TS);
+      if (empty > 0) edits.push([empty, -1]);
+      const mediaDur = picked.reduce((d, p) => d + p.dur, 0);
+      const mediaTime = Math.max(0, Math.min(mediaDur - 1, Math.round(a - picked[0].dts)));
+      const maxSeg = Math.round(((mediaDur - mediaTime) / t.timescale) * MOVIE_TS);
+      const seg = Math.min(maxSeg, Math.round(((b - a) / t.timescale) * MOVIE_TS));
+      if (seg > 0) edits.push([seg, mediaTime]);
+    }
+    const trackDur = edits.reduce((sum, [dur]) => sum + dur, 0);
+    if (trackDur <= 0) continue;
+    tracks.push({ t, picked, edits, trackDur });
   }
   if (!tracks.length) throw new Error('El recorte quedó vacío');
-  const movieDur = Math.max(...tracks.map((x) => x.empty + x.segment));
+  const movieDur = Math.max(...tracks.map((x) => x.trackDur));
 
   const buildMoov = (offsets) => {
     const traks = tracks.map((x, n) => {
-      const { t, picked } = x;
+      const { t, picked, edits, trackDur } = x;
       const id = n + 1;
       const mediaDur = picked.reduce((d, p) => d + p.dur, 0);
       const audio = t.handler === 'soun';
       const tkhd = box('tkhd', full(0, 3), bytes(80, (v) => {
         v.setUint32(8, id);
-        v.setUint32(16, x.empty + x.segment);
+        v.setUint32(16, trackDur);
         v.setUint16(32, audio ? 0x0100 : 0);
         MATRIX.forEach((m, k) => v.setUint32(36 + k * 4, m));
         v.setUint32(72, Math.round(t.width * 65536));
         v.setUint32(76, Math.round(t.height * 65536));
       }));
-      const edits = [...(x.empty > 0 ? [[x.empty, -1]] : []), [x.segment, x.mediaTime]];
       const elst = box('edts', box('elst', full(0, 0), bytes(4 + edits.length * 12, (v) => {
         v.setUint32(0, edits.length);
         edits.forEach(([dur, time], k) => {
