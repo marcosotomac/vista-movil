@@ -21,6 +21,7 @@
     <symbol id="i-rotate" viewBox="0 0 20 20"><rect x="3.5" y="7.5" width="9" height="9" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 3.6c3.6-.4 6.6 2 7 5.6m0 0 1.2-1.6M16 9.2l-1.7-1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-fold" viewBox="0 0 20 20"><path d="M10 4.2H4.6a1.1 1.1 0 0 0-1.1 1.1v9.4a1.1 1.1 0 0 0 1.1 1.1H10m0-11.6 5.4-1.6a.9.9 0 0 1 1.1.9v11.2a.9.9 0 0 1-.7.9L10 15.8m0-11.6v11.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-target" viewBox="0 0 20 20"><path d="M4 7V5a1 1 0 0 1 1-1h2M13 4h2a1 1 0 0 1 1 1v2M16 13v2a1 1 0 0 1-1 1h-2M7 16H5a1 1 0 0 1-1-1v-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="10" r="1.8" fill="currentColor"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 20 20"><path d="m10 3.5 6.5 3.4L10 10.3 3.5 6.9z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m3.5 10.2 6.5 3.4 6.5-3.4M3.5 13.4 10 16.8l6.5-3.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-x" viewBox="0 0 20 20"><path d="m6 6 8 8M14 6l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 20 20"><path d="M6 3.8h8a.8.8 0 0 1 .8.8v11.6L10 13l-4.8 3.2V4.6a.8.8 0 0 1 .8-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-out" viewBox="0 0 20 20"><path d="M8.5 5H6a1.5 1.5 0 0 0-1.5 1.5v7.5A1.5 1.5 0 0 0 6 15.5h7.5A1.5 1.5 0 0 0 15 14v-2.5M11.5 4.5h4v4M15.5 4.5 9.5 10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -37,6 +38,10 @@
     <symbol id="i-dots" viewBox="0 0 20 20"><circle cx="5" cy="10" r="1.5" fill="currentColor"/><circle cx="10" cy="10" r="1.5" fill="currentColor"/><circle cx="15" cy="10" r="1.5" fill="currentColor"/></symbol>
     <symbol id="i-bksp" viewBox="0 0 24 18"><path d="M8 2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-6-7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m11 6 6 6m0-6-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
     <symbol id="i-shift" viewBox="0 0 20 20"><path d="M10 3 3 10.5h4V17h6v-6.5h4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <filter id="vm-protanopia" color-interpolation-filters="linearRGB"><feColorMatrix values="0.152 1.053 -0.205 0 0  0.115 0.786 0.099 0 0  -0.004 -0.048 1.052 0 0  0 0 0 1 0"/></filter>
+    <filter id="vm-deuteranopia" color-interpolation-filters="linearRGB"><feColorMatrix values="0.367 0.861 -0.228 0 0  0.280 0.673 0.047 0 0  -0.012 0.043 0.969 0 0  0 0 0 1 0"/></filter>
+    <filter id="vm-tritanopia" color-interpolation-filters="linearRGB"><feColorMatrix values="1.256 -0.077 -0.179 0 0  -0.078 0.931 0.148 0 0  0.005 0.691 0.304 0 0  0 0 0 1 0"/></filter>
+    <filter id="vm-achromatopsia" color-interpolation-filters="linearRGB"><feColorMatrix values="0.213 0.715 0.072 0 0  0.213 0.715 0.072 0 0  0.213 0.715 0.072 0 0  0 0 0 1 0"/></filter>
   </defs>
 </svg>
 
@@ -126,6 +131,19 @@
       </div>
     </div>
     <div class="sec">
+      <label class="row"><span>Simular visión</span>
+        <select data-key="vision">
+          <option value="none">Normal</option>
+          <option value="protanopia">Protanopia (sin rojo)</option>
+          <option value="deuteranopia">Deuteranopia (sin verde)</option>
+          <option value="tritanopia">Tritanopia (sin azul)</option>
+          <option value="achromatopsia">Acromatopsia (sin color)</option>
+          <option value="blurredVision">Visión borrosa</option>
+          <option value="reducedContrast">Contraste reducido</option>
+        </select>
+      </label>
+    </div>
+    <div class="sec">
       <label class="row"><span>Sincronizar navegación</span><input type="checkbox" class="switch" data-key="syncNav"></label>
       <label class="row"><span>Sincronizar scroll</span><input type="checkbox" class="switch" data-key="syncScroll"></label>
     </div>
@@ -160,6 +178,24 @@
           <option value="de-DE">Alemán</option>
           <option value="it-IT">Italiano</option>
           <option value="ja-JP">Japonés</option>
+        </select>
+      </label>
+      <label class="row"><span>Zona horaria</span>
+        <select data-key="tz">
+          <option value="">Del sistema</option>
+          <option value="America/Lima">Lima</option>
+          <option value="America/Bogota">Bogotá</option>
+          <option value="America/Mexico_City">Ciudad de México</option>
+          <option value="America/Santiago">Santiago</option>
+          <option value="America/Argentina/Buenos_Aires">Buenos Aires</option>
+          <option value="America/Sao_Paulo">São Paulo</option>
+          <option value="America/New_York">Nueva York</option>
+          <option value="America/Los_Angeles">Los Ángeles</option>
+          <option value="Europe/Madrid">Madrid</option>
+          <option value="Europe/London">Londres</option>
+          <option value="Asia/Tokyo">Tokio</option>
+          <option value="Australia/Sydney">Sídney</option>
+          <option value="UTC">UTC</option>
         </select>
       </label>
       <label class="row"><span>Ubicación</span><select data-key="geo" id="geosel"></select></label>
@@ -221,6 +257,29 @@
 </div>
 
 <div class="popover menu" id="menu" hidden></div>
+<div class="popover" id="overlay" hidden>
+  <input type="file" accept="image/*" hidden>
+  <div class="ov-empty">
+    <svg class="ov-ico"><use href="#i-layers"/></svg>
+    <p><b>Capa de diseño</b>Superpón el diseño de Figma o Sketch sobre la pantalla para comparar al píxel. También puedes arrastrar la imagen sobre el teléfono.</p>
+    <button class="rec-go ov-pick" data-a="pick">Elegir imagen…</button>
+  </div>
+  <div class="ov-full">
+    <div class="ov-head"><img alt=""><div><div class="ov-name"></div><div class="ov-size"></div></div><button class="lnk" data-a="pick">Cambiar</button></div>
+    <div class="sec">
+      <label class="row"><span>Opacidad</span><span class="range"><input type="range" min="5" max="100" data-o="opacity"><output></output></span></label>
+      <div class="row"><span>Modo</span><div class="seg small" data-o="blend"><button data-v="normal">Superponer</button><button data-v="difference">Diferencia</button></div></div>
+      <div class="row"><span>Alinear con</span><div class="seg small" data-o="align"><button data-v="screen">Pantalla</button><button data-v="page">Página</button></div></div>
+      <label class="row"><span>Seguir el scroll</span><input type="checkbox" class="switch" data-o="follow"></label>
+      <p class="hint">En Diferencia, lo que coincide se ve negro y cada píxel distinto resalta.</p>
+    </div>
+    <div class="sec ov-actions"><button data-a="toggle">Ocultar</button><button data-a="remove" class="danger">Quitar</button></div>
+  </div>
+</div>
+<div class="popover" id="logs" hidden>
+  <div class="lg-head"><span class="lg-title"></span><button data-a="copy">Copiar</button><button data-a="clear">Limpiar</button></div>
+  <div class="lg-list"></div>
+</div>
 <div id="toast" role="status"></div>
 <div id="countdown" hidden><span></span></div>
 <div class="popover" id="recsetup" hidden>
@@ -269,9 +328,11 @@
       <span class="custom"><input class="cw" type="number" min="200" max="4000" title="Ancho"><span>×</span><input class="ch" type="number" min="200" max="4000" title="Alto"></span>
       <span class="size"></span>
       <span class="spacer"></span>
+      <button class="logs" hidden><span></span></button>
       <button class="ib sm savedev" title="Guardar como dispositivo"><svg><use href="#i-bookmark"/></svg></button>
       <button class="ib sm fold" title="Plegar (D)"><svg><use href="#i-fold"/></svg></button>
       <button class="ib sm rot" title="Rotar (R)"><svg><use href="#i-rotate"/></svg></button>
+      <button class="ib sm ovl" title="Capa de diseño (O)"><svg><use href="#i-layers"/></svg></button>
       <button class="ib sm shot" title="Captura"><svg><use href="#i-camera"/></svg></button>
       <button class="ib sm precise" title="Abrir en modo preciso"><svg><use href="#i-target"/></svg></button>
       <button class="ib sm close" title="Quitar"><svg><use href="#i-x"/></svg></button>

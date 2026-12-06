@@ -115,6 +115,150 @@
     G.clearWatch = function () {};
   }
 
+  /* ---------- zona horaria ---------- */
+  // Zona horaria simulada: Date e Intl se comportan como en un teléfono configurado en `tz`.
+  // El instante (Date.now, getTime) no cambia; solo la hora local y su presentación.
+  function installTimeZone(G, tz) {
+    const NativeDate = G.Date;
+    const NDTF = G.Intl.DateTimeFormat;
+    try { new NDTF('en-US', { timeZone: tz }); } catch { return; }
+    const P = NativeDate.prototype;
+    const nat = {};
+    for (const k of Object.getOwnPropertyNames(P)) if (typeof P[k] === 'function') nat[k] = P[k];
+    const time = (d) => nat.getTime.call(d);
+
+    // Desfase (minutos al este de UTC) en un instante dado, con caché por hora
+    const parts = new NDTF('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', era: 'short' });
+    const cache = new Map();
+    const offsetAt = (t) => {
+      if (!Number.isFinite(t)) return 0;
+      const key = Math.floor(t / 900000); // los cambios de horario caen en múltiplos de 15 min
+      let o = cache.get(key);
+      if (o !== undefined) return o;
+      const v = {};
+      for (const p of parts.formatToParts(new NativeDate(key * 900000))) v[p.type] = p.value;
+      let y = +v.year;
+      if (v.era === 'BC' || v.era === 'B') y = 1 - y;
+      const u = new NativeDate(0);
+      nat.setUTCFullYear.call(u, y, v.month - 1, v.day);
+      nat.setUTCHours.call(u, +v.hour, +v.minute, +v.second, 0);
+      o = Math.round((time(u) - key * 900000) / 60000);
+      if (cache.size > 4096) cache.clear();
+      cache.set(key, o);
+      return o;
+    };
+    // Hora local (como milisegundos "UTC" de pared) → instante real. Igual que el motor nativo:
+    // en la hora repetida (fin del horario de verano) gana la primera; en la que no existe
+    // (inicio) se usa el desfase anterior al cambio, así 2:30 pasa a ser 3:30.
+    const fromLocal = (local) => {
+      if (!Number.isFinite(local)) return NaN;
+      const before = offsetAt(local - 43200000), after = offsetAt(local + 43200000);
+      if (offsetAt(local - before * 60000) === before) return local - before * 60000;
+      if (offsetAt(local - after * 60000) === after) return local - after * 60000;
+      return local - before * 60000;
+    };
+    const wall = (d) => { const t = time(d); return Number.isFinite(t) ? new NativeDate(t + offsetAt(t) * 60000) : null; };
+
+    // Getters locales: los de UTC aplicados sobre la hora de pared
+    const GET = { FullYear: 'getUTCFullYear', Month: 'getUTCMonth', Date: 'getUTCDate', Day: 'getUTCDay', Hours: 'getUTCHours', Minutes: 'getUTCMinutes', Seconds: 'getUTCSeconds', Milliseconds: 'getUTCMilliseconds' };
+    const def = (name, fn) => Object.defineProperty(P, name, { value: fn, writable: true, configurable: true, enumerable: false });
+    for (const [k, u] of Object.entries(GET)) {
+      def('get' + k, { ['get' + k]() { const w = wall(this); return w ? nat[u].call(w) : NaN; } }['get' + k]);
+    }
+    def('getYear', function getYear() { const w = wall(this); return w ? nat.getUTCFullYear.call(w) - 1900 : NaN; });
+    def('getTimezoneOffset', function getTimezoneOffset() { const t = time(this); return Number.isFinite(t) ? -offsetAt(t) : NaN; });
+    for (const k of ['FullYear', 'Month', 'Date', 'Hours', 'Minutes', 'Seconds', 'Milliseconds']) {
+      def('set' + k, { ['set' + k](...a) {
+        const w = wall(this);
+        if (!w) { if (k !== 'FullYear') return NaN; nat.setTime.call(this, 0); return P['set' + k].apply(this, a); }
+        nat['setUTC' + k].apply(w, a);
+        return nat.setTime.call(this, fromLocal(time(w)));
+      } }['set' + k]);
+    }
+    def('setYear', function setYear(y) { y = +y; return this.setFullYear(y >= 0 && y <= 99 ? 1900 + y : y); });
+
+    // Presentación
+    const lang = () => G.navigator.language || 'en-US';
+    const pad = (n, l = 2) => String(Math.abs(n)).padStart(l, '0');
+    const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const zoneName = (t) => {
+      try { return new NDTF(lang(), { timeZone: tz, timeZoneName: 'long' }).formatToParts(new NativeDate(t)).find((p) => p.type === 'timeZoneName')?.value || tz; } catch { return tz; }
+    };
+    const gmt = (t) => { const o = offsetAt(t); return `GMT${o < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(o) / 60))}${pad(Math.abs(o) % 60)}`; };
+    const dateStr = (w) => `${DAYS[nat.getUTCDay.call(w)]} ${MONTHS[nat.getUTCMonth.call(w)]} ${pad(nat.getUTCDate.call(w))} ${(() => { const y = nat.getUTCFullYear.call(w); return y < 0 ? '-' + pad(-y, 6) : pad(y, 4); })()}`;
+    const timeStr = (w, t) => `${pad(nat.getUTCHours.call(w))}:${pad(nat.getUTCMinutes.call(w))}:${pad(nat.getUTCSeconds.call(w))} ${gmt(t)} (${zoneName(t)})`;
+    def('toString', function toString() { const w = wall(this); return w ? `${dateStr(w)} ${timeStr(w, time(this))}` : 'Invalid Date'; });
+    def('toDateString', function toDateString() { const w = wall(this); return w ? dateStr(w) : 'Invalid Date'; });
+    def('toTimeString', function toTimeString() { const w = wall(this); return w ? timeStr(w, time(this)) : 'Invalid Date'; });
+    const withTz = (o) => (o && o.timeZone !== undefined ? o : { ...(o || {}), timeZone: tz });
+    for (const k of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+      def(k, { [k](locales, options) { return nat[k].call(this, locales, withTz(options)); } }[k]);
+    }
+
+    // Constructor: componentes sueltos y textos sin zona se leen como hora local simulada
+    const realLocal = (t) => t - nat.getTimezoneOffset.call(new NativeDate(t)) * 60000; // instante leído en la zona real → pared
+    const hasZone = (s) => /(?:Z|[+-]\d\d:?\d\d|\b(?:GMT|UTC|UT)\b)\s*(?:\(.*\))?\s*$/i.test(s.trim()) || /^\d{4}(?:-\d\d(?:-\d\d)?)?$/.test(s.trim()) || /^[+-]\d{6}(?:-\d\d(?:-\d\d)?)?$/.test(s.trim());
+    const parse = (s) => {
+      s = String(s);
+      const t = NativeDate.parse(s);
+      if (!Number.isFinite(t) || hasZone(s)) return t;
+      return fromLocal(realLocal(t));
+    };
+    const Fake = new Proxy(NativeDate, {
+      construct(target, args, nt) {
+        let d;
+        if (args.length === 0) d = Reflect.construct(target, [], nt);
+        else if (args.length === 1) {
+          const a = args[0];
+          d = typeof a === 'string' ? Reflect.construct(target, [parse(a)], nt) : Reflect.construct(target, [a], nt);
+        } else {
+          const u = NativeDate.UTC(...args);
+          const yr = +args[0];
+          // Date.UTC trata 0–99 como 1900–1999, igual que el constructor local
+          d = Reflect.construct(target, [fromLocal(Number.isFinite(yr) ? u : NaN)], nt);
+        }
+        return d;
+      },
+      apply() { return new Fake().toString(); },
+      get(target, k, r) { return k === 'parse' ? parse : Reflect.get(target, k, r); },
+    });
+    def('constructor', Fake);
+    G.Date = Fake;
+
+    // Intl.DateTimeFormat sin timeZone explícita usa la simulada
+    const DTF = new Proxy(NDTF, {
+      construct(target, [l, o], nt) { return Reflect.construct(target, [l, withTz(o)], nt); },
+      apply(target, self, [l, o]) { return Reflect.apply(target, self, [l, withTz(o)]); },
+    });
+    try { Object.defineProperty(NDTF.prototype, 'constructor', { value: DTF, writable: true, configurable: true }); } catch {}
+    G.Intl.DateTimeFormat = DTF;
+    if (G.Temporal?.Now?.timeZoneId) { try { G.Temporal.Now.timeZoneId = () => tz; } catch {} }
+  }
+  if (c.tz) installTimeZone(window, c.tz);
+
+  /* ---------- simulación de visión ----------
+     Chromium no aplica filtros SVG del documento padre a un iframe de otro proceso, así que la matriz
+     (la misma de DevTools, en linearRGB) se aplica aquí, sobre <html>: en la raíz el filtro no altera
+     position: fixed. Hoja adoptada: no toca el DOM de la página. Desenfoque y contraste los pone el padre. */
+  const VISION = {
+    protanopia: '0.152 1.053 -0.205 0 0 0.115 0.786 0.099 0 0 -0.004 -0.048 1.052 0 0 0 0 0 1 0',
+    deuteranopia: '0.367 0.861 -0.228 0 0 0.280 0.673 0.047 0 0 -0.012 0.043 0.969 0 0 0 0 0 1 0',
+    tritanopia: '1.256 -0.077 -0.179 0 0 -0.078 0.931 0.148 0 0 0.005 0.691 0.304 0 0 0 0 0 1 0',
+    achromatopsia: '0.213 0.715 0.072 0 0 0.213 0.715 0.072 0 0 0.213 0.715 0.072 0 0 0 0 0 1 0',
+  };
+  let visionSheet = null;
+  function applyVision(v) {
+    const m = VISION[v];
+    if (!m && !visionSheet) return;
+    if (!visionSheet) visionSheet = new CSSStyleSheet();
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg"><filter id="f" color-interpolation-filters="linearRGB"><feColorMatrix values="${m}"/></filter></svg>`;
+    visionSheet.replaceSync(m ? `html { filter: url("data:image/svg+xml,${encodeURIComponent(svg)}#f") !important; }` : '');
+    const list = document.adoptedStyleSheets;
+    if (m && !list.includes(visionSheet)) document.adoptedStyleSheets = [...list, visionSheet];
+  }
+  applyVision(c.vision);
+
   /* ---------- pantalla táctil ---------- */
   if (c.touchDevice) {
     getter(N, 'maxTouchPoints', 5);
@@ -391,6 +535,74 @@
   };
   const queueTheme = () => { if (!themeQueued) { themeQueued = true; requestAnimationFrame(theme); } };
 
+
+  /* ---------- consola: errores, avisos y peticiones fallidas, para el panel del simulador ---------- */
+  {
+    // Resumen acotado de cualquier valor: nunca recorre objetos grandes ni dispara getters caros
+    const brief = (v, depth = 0) => {
+      try {
+        if (v instanceof Error) {
+          const where = (v.stack || '').split('\n').find((l) => /^\s*at\s/.test(l));
+          return `${v.name}: ${v.message}${where ? ' — ' + where.trim().replace(/^at\s+/, '') : ''}`;
+        }
+        if (typeof v === 'string') return v.length > 400 ? v.slice(0, 400) + '…' : v;
+        if (v === null || typeof v !== 'object') return typeof v === 'function' ? `ƒ ${v.name || ''}()` : String(v);
+        if (v instanceof Node) return `<${(v.nodeName || '').toLowerCase()}${v.id ? '#' + v.id : ''}>`;
+        if (depth > 1) return Array.isArray(v) ? `Array(${v.length})` : '{…}';
+        if (Array.isArray(v)) return `[${v.slice(0, 8).map((x) => brief(x, depth + 1)).join(', ')}${v.length > 8 ? ', …' : ''}]`;
+        const keys = Object.keys(v).slice(0, 8);
+        return `{${keys.map((k) => `${k}: ${brief(v[k], depth + 1)}`).join(', ')}${Object.keys(v).length > 8 ? ', …' : ''}}`;
+      } catch { return '[valor]'; }
+    };
+    const short = (u) => { try { const x = new URL(u, location.href); return x.origin === location.origin ? x.pathname + x.search : x.href; } catch { return String(u); } };
+    let budget = 40, refill = 0;
+    const log = (l, m, s = '') => {
+      const now = performance.now();
+      if (now - refill > 1000) { budget = 40; refill = now; }
+      if (budget-- <= 0) return; // una página que escupe errores en bucle no satura el simulador
+      send({ t: 'log', l, m: m.length > 1200 ? m.slice(0, 1200) + '…' : m, s });
+    };
+    for (const [k, l] of [['error', 'error'], ['warn', 'warn']]) {
+      const orig = console[k];
+      console[k] = function (...a) { log(l, a.map((x) => brief(x)).join(' ')); return orig.apply(this, a); };
+    }
+    addEventListener('error', (e) => {
+      if (e instanceof ErrorEvent) {
+        const er = e.error;
+        log('error', er instanceof Error ? `${er.name}: ${er.message}` : e.message || 'Error', e.filename ? `${short(e.filename)}:${e.lineno}:${e.colno}` : '');
+      } else {
+        const t = e.target;
+        const u = t && (t.currentSrc || t.src || t.href);
+        if (u) log('net', `No se pudo cargar ${(t.tagName || '').toLowerCase()}: ${short(u)}`);
+      }
+    }, true);
+    addEventListener('unhandledrejection', (e) => log('error', 'Promesa rechazada sin manejar: ' + brief(e.reason)));
+    addEventListener('securitypolicyviolation', (e) => log('warn', `CSP bloqueó ${short(e.blockedURI) || e.blockedURI} (${e.effectiveDirective})`));
+    const of = window.fetch;
+    if (of) {
+      window.fetch = function (input, init) {
+        const p = of.apply(this, arguments);
+        const method = (init?.method || input?.method || 'GET').toUpperCase();
+        const url = short(input?.url || input);
+        p.then((r) => { if (r.status >= 400) log('net', `${method} ${url} → ${r.status}${r.statusText ? ' ' + r.statusText : ''}`); },
+          (err) => { if (err?.name !== 'AbortError') log('net', `${method} ${url} → falló (${err?.message || err})`); });
+        return p;
+      };
+    }
+    const XP = XMLHttpRequest.prototype, xo = XP.open, xs = XP.send;
+    const info = new WeakMap();
+    XP.open = function (m, u) { info.set(this, [String(m || 'GET').toUpperCase(), short(u)]); return xo.apply(this, arguments); };
+    XP.send = function () {
+      let aborted = false;
+      this.addEventListener('abort', () => { aborted = true; }, { once: true });
+      this.addEventListener('loadend', () => {
+        const [m, u] = info.get(this) || ['GET', ''];
+        if (!aborted && (this.status >= 400 || this.status === 0)) log('net', `${m} ${u} → ${this.status || 'falló'}`);
+      }, { once: true });
+      return xs.apply(this, arguments);
+    };
+  }
+
   /* ---------- comunicación con el simulador ---------- */
   const nav = () => { send({ t: 'nav', url: location.href, title: document.title }); queueTheme(); };
   nav();
@@ -443,6 +655,11 @@
     }, { passive: true });
   }
 
+  // Posición de scroll para la capa de diseño del simulador (solo mientras haya una capa)
+  let sy = !!c.sy, syRaf = 0;
+  const reportScroll = () => { syRaf = 0; send({ t: 'sy', x: scrollX, y: scrollY }); };
+  addEventListener('scroll', () => { if (sy && !syRaf) syRaf = requestAnimationFrame(reportScroll); }, { passive: true });
+
   addEventListener('message', (e) => {
     if (e.source !== parent || e.origin !== parentOrigin) return;
     const m = e.data;
@@ -450,7 +667,9 @@
     if (m.t === 'key') pressKey(m.k);
     else if (m.t === 'kbh') revealFocused(m.h);
     else if (m.t === 'ptr') ptrOn = !!m.on;
+    else if (m.t === 'sy') { sy = !!m.on; if (sy) reportScroll(); }
     else if (m.t === 'env' && m.env) applyEnv(m.env);
+    else if (m.t === 'vision') applyVision(m.v);
     else if (m.t === 'scroll' && c.syncScroll) {
       const r = root();
       const x = Math.round(m.x * Math.max(0, r.scrollWidth - innerWidth));

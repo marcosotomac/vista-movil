@@ -176,6 +176,8 @@ async function openPrecise(p) {
     ua.acceptLanguage = `${p.lang},${p.lang.split('-')[0]};q=0.9`;
     try { await send('Emulation.setLocaleOverride', { locale: p.lang.replace('-', '_') }); } catch {}
   }
+  if (p.tz) { try { await send('Emulation.setTimezoneOverride', { timezoneId: p.tz }); } catch {} }
+  if (p.vision && p.vision !== 'none') { try { await send('Emulation.setEmulatedVisionDeficiency', { type: p.vision }); } catch {} }
   if (p.geo) {
     await send('Emulation.setGeolocationOverride', { latitude: p.geo.lat, longitude: p.geo.lng, accuracy: 12 });
     try {

@@ -1,8 +1,9 @@
 import { DEVICES, ALIASES, PRESETS, GEO, FRAMES, byId, bezelFor, layout, chromeMajor, identity, withPosture } from './devices.js';
+import { $, $$, el, debounce, nextFrame, wait, toast, openPopover, closePopovers, showMenu } from './ui.js';
+import { attachConsole, addLog, logNav, initConsole } from './console-panel.js';
+import { initOverlay, attachOverlay, overlayScroll, overlayRelayout, overlayFrameReady, toggleOverlay } from './overlay.js';
 import { parseFmp4, writeMp4, durationOf, videoTrackOf, decoderConfig, videoSamples } from './mp4.js';
 
-const $ = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => r.querySelectorAll(s);
 const ext = typeof chrome !== 'undefined' && !!chrome.runtime?.id;
 const MAJOR = chromeMajor();
 // Sin allow-top-navigation: la página del teléfono no puede sacar al simulador de la pestaña.
@@ -27,6 +28,8 @@ const DEFAULTS = {
   clock: 'fixed',
   battery: 100,
   lang: '',
+  tz: '',
+  vision: 'none',
   geo: 'none',
   lat: '',
   lng: '',
@@ -51,20 +54,7 @@ const tpl = $('#tpl-pane');
 
 /* ---------- utilidades ---------- */
 
-const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
-const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const send = (msg) => (ext ? chrome.runtime.sendMessage(msg) : Promise.resolve({ ok: true }));
-const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
-
-let toastTimer;
-function toast(text, ms = 2200) {
-  const t = $('#toast');
-  t.textContent = text;
-  t.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
-}
 
 const save = debounce(() => {
   const data = { ...S, panes: panes.map((p) => ({ deviceId: p.deviceId, land: p.land, cw: p.cw, ch: p.ch, posture: p.posture })) };
@@ -154,7 +144,7 @@ function frameConfig(p) {
     sw: p.land ? L.sh : L.sw, sh: p.land ? L.sw : L.sh, dpr: d.dpr,
     touchDevice, touch: S.touch && touchDevice,
     hideSb: S.hideScrollbars && touchDevice, syncScroll: S.syncScroll,
-    lang: S.lang || null, geo: geoValue(), ptr: touchesVisible(),
+    lang: S.lang || null, tz: S.tz || null, vision: S.vision !== 'none' ? S.vision : null, geo: geoValue(), ptr: touchesVisible(), sy: !!p.ovl?.follow,
     env: envOf(p),
   };
 }
@@ -251,6 +241,8 @@ function createPane(cfg, { animate = true } = {}) {
     });
   }
   node.addEventListener('pointerdown', () => setActive(p));
+  attachConsole(p, node, () => deviceOf(p).name);
+  attachOverlay(p, node, panes.length);
   initGrip(p, $('.grip', node));
   initKeyboard(p);
   for (const t of ['pointermove', 'pointerdown', 'pointerup', 'pointerleave']) p.screen.addEventListener(t, (e) => screenPointer(p, e), { passive: true });
@@ -308,6 +300,7 @@ function render(p) {
     postEnv(p);
   }
   paintStatus(p);
+  overlayRelayout(p);
 
   $('.size', p.el).textContent = `${L.vw} × ${L.vh}`;
   $('.cw', p.el).value = p.cw;
@@ -802,7 +795,7 @@ addEventListener('message', (e) => {
   const p = panes.find((x) => x.iframe && x.iframe.contentWindow === e.source);
   if (!p) return;
   switch (m.t) {
-    case 'nav': onNav(p, m); break;
+    case 'nav': onNav(p, m); overlayFrameReady(p); break;
     case 'focus': setActive(p); break;
     case 'theme': applyTheme(p, m.color, m.meta); break;
     case 'ptr':
@@ -811,6 +804,8 @@ addEventListener('message', (e) => {
       else moveDot(p, p.L.left + m.x, p.L.top + m.y, m.d);
       break;
     case 'kb': if (m.show) showKb(p, m); else hideKb(p); break;
+    case 'log': addLog(p, m); break;
+    case 'sy': overlayScroll(p, m); break;
     case 'scroll':
       if (S.syncScroll) for (const q of panes) if (q !== p) q.iframe.contentWindow?.postMessage({ __vm: 1, t: 'scroll', x: m.x, y: m.y }, '*');
       break;
@@ -826,6 +821,7 @@ function onNav(p, m) {
     if (m.title) document.title = `${m.title} · Vista Móvil`;
   }
   if (!changed) return;
+  logNav(p, m.url);
   if (p.kbOpen) hideKb(p);
   if (S.syncNav && panes.length > 1 && Date.now() > p.expectUntil && !sameUrl(m.url, S.url)) {
     S.url = m.url;
@@ -850,6 +846,7 @@ async function capturePane(p, withFrame) {
   const maxS = Math.min(1, (stage.clientHeight - 24) / p.H, (stage.clientWidth - 24) / p.W);
   const boosted = maxS > p.scale + 0.01;
   if (boosted) { p.frozenScale = maxS; applyScale(p); }
+  document.body.classList.add('capturing'); // la capa de diseño es una referencia, no sale en la foto
   target.scrollIntoView({ block: 'center', inline: 'center' });
   await nextFrame();
   if (boosted) await wait(120);
@@ -872,6 +869,7 @@ async function capturePane(p, withFrame) {
   } catch (err) {
     toast('No se pudo capturar: ' + (err?.message || err));
   } finally {
+    document.body.classList.remove('capturing');
     if (boosted) { p.frozenScale = 0; applyScale(p); }
   }
   return blob;
@@ -903,23 +901,61 @@ async function shoot(p, withFrame, copy) {
   }
 }
 
-async function shootAll() {
-  if (panes.length === 1) return shoot(panes[0], true, false);
+// Primer fondo opaco subiendo por el DOM (el escenario suele ser transparente)
+function opaqueBg(node) {
+  for (let n = node; n; n = n.parentElement) {
+    const c = getComputedStyle(n).backgroundColor;
+    const m = c.match(/rgba?\(([^)]+)\)/);
+    const a = m ? Number(m[1].split(/[ ,/]+/)[3] ?? 1) : 1;
+    if (a > 0.98) return c;
+  }
+  return matchMedia('(prefers-color-scheme: dark)').matches ? '#1c1c1e' : '#f2f2f7';
+}
+
+// Lámina con todos los dispositivos: fondo, aire alrededor y el nombre de cada uno
+async function shootAll(copy = false) {
+  if (panes.length === 1) return shoot(panes[0], true, copy);
   const shots = [];
   for (const [i, p] of panes.entries()) {
     if (i) await wait(550); // Chromium permite 2 capturas por segundo
     const b = await capturePane(p, true);
-    if (b) shots.push(await createImageBitmap(b));
+    if (b) shots.push({ bmp: await createImageBitmap(b), p });
   }
   if (!shots.length) return;
-  const gap = Math.round(shots[0].height * 0.05);
-  const W = shots.reduce((s, b) => s + b.width, 0) + gap * (shots.length - 1);
-  const H = Math.max(...shots.map((b) => b.height));
+  const H0 = Math.max(...shots.map((s) => s.bmp.height));
+  const gap = Math.round(H0 * 0.07);
+  const pad = Math.round(H0 * 0.09);
+  const fs = Math.max(14, Math.round(H0 * 0.022));
+  const label = Math.round(fs * 3.2);
+  const W = shots.reduce((s, x) => s + x.bmp.width, 0) + gap * (shots.length - 1) + pad * 2;
+  const H = H0 + pad * 2 + label;
   const cv = new OffscreenCanvas(W, H);
   const ctx = cv.getContext('2d');
-  let x = 0;
-  for (const b of shots) { ctx.drawImage(b, x, H - b.height); x += b.width + gap; }
-  download(await cv.convertToBlob({ type: 'image/png' }), fileName('todos'));
+  const bg = S.bg || opaqueBg(stage);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  const dark = isDark(rgbOf(bg));
+  const font = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  let x = pad;
+  for (const { bmp, p } of shots) {
+    const y = pad + H0 - bmp.height; // alineados por la base, como sobre una mesa
+    ctx.drawImage(bmp, x, y);
+    const cx = x + bmp.width / 2;
+    ctx.font = `600 ${fs}px ${font}`;
+    ctx.fillStyle = dark ? 'rgba(255,255,255,.92)' : 'rgba(0,0,0,.85)';
+    ctx.fillText(deviceOf(p).name, cx, pad + H0 + fs * 1.9);
+    ctx.font = `400 ${Math.round(fs * 0.82)}px ${font}`;
+    ctx.fillStyle = dark ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.45)';
+    ctx.fillText(`${p.L.vw} × ${p.L.vh}`, cx, pad + H0 + fs * 3.05);
+    x += bmp.width + gap;
+  }
+  const blob = await cv.convertToBlob({ type: 'image/png' });
+  if (copy) {
+    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Lámina copiada'); }
+    catch { download(blob, fileName('todos')); toast('No se pudo copiar: se descargó'); }
+  } else download(blob, fileName('todos'));
 }
 
 /* ---------- grabación de video ---------- */
@@ -1639,7 +1675,7 @@ async function openPrecise(p) {
       ua: id.ua, platform: id.platform, uaData: id.uaData,
       mobile: d.os === 'ios' || d.os === 'android', touchDevice: cfg.touchDevice,
       touch: S.touch, net: S.net, cpu: +S.cpu, scheme: S.scheme,
-      lang: S.lang || null, geo: cfg.geo, env: cfg.env,
+      lang: S.lang || null, tz: S.tz || null, vision: S.vision, geo: cfg.geo, env: cfg.env,
       availW: screen.availWidth, availH: screen.availHeight,
     },
   });
@@ -1648,46 +1684,6 @@ async function openPrecise(p) {
 
 /* ---------- popovers y menús ---------- */
 
-function openPopover(pop, anchor) {
-  const wasOpen = !pop.hidden && pop.anchor === anchor;
-  closePopovers();
-  if (wasOpen) return;
-  pop.hidden = false;
-  pop.anchor = anchor;
-  const a = anchor.getBoundingClientRect();
-  const w = pop.offsetWidth;
-  const left = Math.max(8, Math.min(innerWidth - w - 8, a.right - w));
-  pop.style.left = left + 'px';
-  pop.style.top = a.bottom + 6 + 'px';
-  pop.style.transformOrigin = `${a.left + a.width / 2 - left}px top`;
-  const maxH = innerHeight - a.bottom - 16;
-  pop.style.maxHeight = maxH + 'px';
-  pop.style.overflowY = 'auto';
-  anchor.classList.add('on');
-}
-
-function closePopovers() {
-  for (const pop of $$('.popover')) {
-    if (pop.hidden) continue;
-    pop.hidden = true;
-    pop.anchor?.classList.remove('on');
-    pop.anchor = null;
-  }
-}
-
-function showMenu(anchor, items) {
-  const menu = $('#menu');
-  menu.replaceChildren();
-  for (const it of items) {
-    if (it === '-') { menu.append(el('hr')); continue; }
-    if (it.label) { menu.append(el('div', { className: 'label', textContent: it.label })); continue; }
-    if (it.node) { menu.append(it.node); continue; }
-    const b = el('button', { textContent: it.text });
-    b.addEventListener('click', () => { closePopovers(); it.run(); });
-    menu.append(b);
-  }
-  openPopover(menu, anchor);
-}
 
 function shotMenu(p, anchor) {
   setActive(p);
@@ -1758,7 +1754,7 @@ addEventListener('blur', () => {
 /* ---------- ajustes ---------- */
 
 const LAYOUT_KEYS = new Set(['mode', 'frame', 'color', 'battery', 'clock']);
-const RELOAD_KEYS = new Set(['touch', 'hideScrollbars', 'syncScroll', 'lang', 'geo', 'lat', 'lng']);
+const RELOAD_KEYS = new Set(['touch', 'hideScrollbars', 'syncScroll', 'lang', 'tz', 'geo', 'lat', 'lng']);
 
 async function setSetting(key, value) {
   if (S[key] === value) return;
@@ -1788,6 +1784,10 @@ function reflectSettings() {
   if (S.theme === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = S.theme;
   stage.style.background = S.bg || '';
+  if (panesEl.dataset.vision !== (S.vision || 'none')) {
+    panesEl.dataset.vision = S.vision || 'none';
+    for (const p of panes) { try { p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'vision', v: S.vision }, '*'); } catch {} }
+  }
   if (S.bg) $('#bgpick').value = S.bg;
   syncClockTimer();
 }
@@ -1842,7 +1842,14 @@ $('#presets').addEventListener('click', (e) => {
   ]);
 });
 $('#zoom').addEventListener('change', (e) => { S.zoom = e.target.value; panes.forEach(applyScale); save(); });
-$('#shotall').addEventListener('click', shootAll);
+$('#shotall').addEventListener('click', (e) => {
+  if (panes.length === 1) { shotMenu(panes[0], e.currentTarget); return; }
+  showMenu(e.currentTarget, [
+    { label: `Lámina con ${panes.length} dispositivos` },
+    { text: 'Descargar lámina', run: () => shootAll(false) },
+    { text: 'Copiar lámina', run: () => shootAll(true) },
+  ]);
+});
 $('#recbtn').addEventListener('click', (e) => recMenu(e.currentTarget));
 $('#recstop').addEventListener('click', stopRecording);
 $('#recpause').addEventListener('click', togglePause);
@@ -1895,7 +1902,7 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !$('#recsetup').hidden && !typing && !onButton) { e.preventDefault(); $('#recgo').click(); return; }
   if (e.key === 'Escape') {
     if (rec && !rec.mr) { stopRecording(); return; }
-    if (!$('#menu').hidden || !$('#settings').hidden) closePopovers();
+    if ([...$$('.popover')].some((x) => !x.hidden)) closePopovers();
     else if (document.body.classList.contains('present')) togglePresent();
     return;
   }
@@ -1908,6 +1915,7 @@ addEventListener('keydown', (e) => {
     case 's': shoot(p, true, false); break;
     case 'v': if (rec) stopRecording(); else recMenu($('#recbtn')); break;
     case 'p': togglePresent(); break;
+    case 'o': if (!toggleOverlay(p)) toast('Este dispositivo no tiene capa de diseño'); break;
     case 'n': addDevice(); break;
     case '0': S.zoom = 'fit'; reflectSettings(); panes.forEach(applyScale); save(); break;
   }
@@ -1931,6 +1939,8 @@ new ResizeObserver(relayout).observe(stage);
   initSettings();
   initRecSetup();
   initEditor();
+  initConsole();
+  initOverlay({ panes: () => panes, frameOf: (p) => p.iframe?.contentWindow, modeFull: () => S.mode === 'full' });
   reflectSettings();
   renderRecent();
   urlInput.value = S.url;
