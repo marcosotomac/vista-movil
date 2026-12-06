@@ -3,6 +3,16 @@
 Todos los cambios notables de **Vista Móvil** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Versionado Semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Añadido
+- **Cursor suavizado:** el compositor dibuja el dedo con trayectoria de resorte, estado presionado, onda al tocar y estela de movimiento, también en perspectiva 3D.
+- **Desenfoque de movimiento:** pasada WebGL2 leve en paneos y acercamientos de la cámara virtual y en los keyframes de zoom del editor.
+
+### Corregido
+- Las rampas de zoom del editor salían con huecos de 26–33 ms cuando la grabación tenía frames muy juntos; ahora salen a 60 fps exactos.
+- Los videos guardados y exportados llevan cada fotograma en la rejilla exacta de 1/60 s. Antes MediaRecorder dejaba ±2 ms de vaivén, ffmpeg leía 90000 fps y avisaba de marcas de tiempo repetidas.
+
 ## [1.0.0] — 2026-12-06
 
 ### Añadido

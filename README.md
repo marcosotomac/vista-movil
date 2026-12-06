@@ -118,6 +118,8 @@ Graba el dispositivo, solo la pantalla o todos los paneles. El video sale compue
 - **Fondo:** presets Niebla, Arena, Salvia, Océano y Grafito, imagen propia o desenfoque en vivo.
 - **Cámara y micrófono:** burbuja de cámara arrastrable y mezcla de audio de la pestaña con tu voz y limitador suave.
 - **Teclas en pantalla:** muestra los atajos que pulsas durante la demo.
+- **Cursor suavizado:** el dedo se dibuja en el video con trayectoria suave, onda al tocar y estela de movimiento; el temblor de la mano desaparece.
+- **Desenfoque de movimiento:** los paneos y acercamientos de la cámara llevan un desenfoque leve, como una cámara real. También se aplica a los zooms que agregas en el editor.
 
 #### Mientras grabas
 - Pausa y reanuda sin saltos en el audio.
@@ -229,7 +231,7 @@ flowchart LR
 | Grupo | Archivos |
 |---|---|
 | Núcleo | `manifest.json` · `background.js` · `simulator.html` · `simulator.css` · `simulator.js` · `inject.js` · `devices.js` · `ui.js` |
-| Grabación y video | `rec-worker.js` · `recbg.js` · `keyhud.js` · `mp4.js` · `timeline.js` · `render-worker.js` · `gif-worker.js` |
+| Grabación y video | `rec-worker.js` · `motion.js` · `recbg.js` · `keyhud.js` · `mp4.js` · `timeline.js` · `render-worker.js` · `gif-worker.js` |
 | QA, estudio y automatización | `takes.js` · `batch.js` · `shot-studio.js` · `overlay.js` · `annotate.js` · `push-sim.js` · `xray.js` · `palette.js` · `console-panel.js` |
 
 Las invariantes que no se deben romper (protocolo `{__vm:1, t}`, reloj de grabación, dts monótonos, límites de OOPIF) están en [AGENTS.md](AGENTS.md).
@@ -242,7 +244,7 @@ Las invariantes que no se deben romper (protocolo `{__vm:1, t}`, reloj de grabac
 <br />
 
 1. `getDisplayMedia` captura la pestaña y Element Capture (`restrictTo`) la recorta al escenario.
-2. `MediaStreamTrackProcessor` entrega los fotogramas a `rec-worker.js`, que los compone en un `OffscreenCanvas` WebGL2: fondo, sombra, perspectiva 3D con antialiasing SDF y zoom con resortes críticamente amortiguados.
+2. `MediaStreamTrackProcessor` entrega los fotogramas a `rec-worker.js`, que los compone en un `OffscreenCanvas` WebGL2: fondo, sombra, perspectiva 3D con antialiasing SDF y zoom con resortes críticamente amortiguados. Mientras la cámara se mueve, una pasada WebGL2 promedia cada píxel a lo largo de su desplazamiento real (obturador de 180°), y el dedo se dibuja encima con su propio resorte y estela.
 3. Un `MediaStreamTrackGenerator` emite el resultado a 60 fps exactos, con la cadencia anclada en fase al reloj de grabación.
 4. `MediaRecorder` escribe fMP4; `mp4.js` lo re-empaqueta con `elst` y respeta las discontinuidades `tfdt` de las pausas.
 5. Si editas, `render-worker.js` decodifica y recodifica con WebCodecs aplicando cortes, aceleración y keyframes de zoom.
@@ -273,7 +275,7 @@ Detalle completo en [SECURITY.md](SECURITY.md).
 ## 🛠️ Desarrollo
 
 ```bash
-node scripts/verify.mjs    # sintaxis de los 21 módulos, manifest, higiene y pruebas unitarias
+node scripts/verify.mjs    # sintaxis de los 22 módulos, manifest, higiene y pruebas unitarias
 node scripts/package.mjs   # zip limpio con solo los archivos de runtime
 ```
 
