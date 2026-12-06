@@ -169,7 +169,7 @@ async function startBatch() {
   }
 
   const orig = { deviceId: pane.deviceId, theme: ctx.currentTheme(), lang: ctx.currentLang() };
-  const state = { cancelled: false, total: combos.length, saved: 0 };
+  const state = { cancelled: false, total: combos.length, saved: 0, failed: 0 };
   running = state;
   batchStarting = false;
   const masterTrack = stream.getVideoTracks()[0];
@@ -206,19 +206,26 @@ async function startBatch() {
       const c = combos[i];
       updatePill(i + 1, combos.length);
       const effLang = c.lang.v === '__keep__' ? orig.lang : c.lang.v;
-      await ctx.applyVariant(pane, { deviceId: c.dev.v, theme: c.theme.v, lang: effLang });
-      if (state.cancelled) break;
-      const parts = [slug(take.name), slug(c.dev.label), slug(c.theme.label), effLang ? slug(effLang) : ''].filter(Boolean);
-      const fname = `${parts.join('-')}.mp4`;
-      const ok = await ctx.recordVariant({ stream, pane, take, fileName: fname, scoped });
-      if (ok) state.saved++;
+      try {
+        await ctx.applyVariant(pane, { deviceId: c.dev.v, theme: c.theme.v, lang: effLang });
+        if (state.cancelled) break;
+        const parts = [slug(take.name), slug(c.dev.label), slug(c.theme.label), effLang ? slug(effLang) : ''].filter(Boolean);
+        const fname = `${parts.join('-')}.mp4`;
+        const ok = await ctx.recordVariant({ stream, pane, take, fileName: fname, scoped });
+        if (ok) state.saved++;
+        else if (!state.cancelled) state.failed++;
+      } catch {
+        if (!state.cancelled) state.failed++;
+      }
     }
   } finally {
     stream.getTracks().forEach((t) => t.stop());
     await ctx.applyVariant(pane, orig).catch(() => {});
     running = null;
     updatePill(0, 0);
-    if (state.cancelled) toast(`Lote detenido · ${state.saved} ${state.saved === 1 ? 'video guardado' : 'videos guardados'}`);
-    else toast(`Lote completado · ${state.saved} ${state.saved === 1 ? 'video guardado' : 'videos guardados'}`);
+    const savedTxt = `${state.saved} ${state.saved === 1 ? 'video guardado' : 'videos guardados'}`;
+    const errTxt = state.failed ? ` · ${state.failed} con error` : '';
+    if (state.cancelled) toast(`Lote detenido · ${savedTxt}${errTxt}`);
+    else toast(`Lote completado · ${savedTxt}${errTxt}`);
   }
 }
