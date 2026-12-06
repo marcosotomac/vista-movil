@@ -520,6 +520,16 @@
   };
   let kbOpen = false;
   let kbTimer = 0;
+  // Campos editables visibles en orden del documento: las flechas ‹ › de la barra de formularios de iOS
+  const fields = () => [...document.querySelectorAll('input, textarea, [contenteditable=""], [contenteditable="true"]')]
+    .filter((f) => editable(f) && !f.disabled && !f.readOnly && f.getClientRects().length && getComputedStyle(f).visibility !== 'hidden');
+  const moveField = (d) => {
+    const list = fields(), i = list.indexOf(deepActive()), next = list[i + d];
+    if (i < 0 || !next) return;
+    lastUser = performance.now();
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
   document.addEventListener('focusin', () => {
     const el = deepActive();
     if (!editable(el)) return;
@@ -527,7 +537,9 @@
     if (!kbOpen && performance.now() - lastUser > 1200) return; // autofocus sin toque: el teclado real no aparece
     kbOpen = true;
     const mode = (el.getAttribute('inputmode') || el.type || '').toLowerCase();
-    send({ t: 'kb', show: true, numeric: /^(numeric|decimal|tel|number)$/.test(mode), enter: el.getAttribute('enterkeyhint') || (el.type === 'search' ? 'search' : el.form ? 'go' : '') });
+    const i = fields().indexOf(el), n = fields().length;
+    const vp = document.querySelector('meta[name="viewport"]')?.content || '';
+    send({ t: 'kb', show: true, resizes: /interactive-widget\s*=\s*resizes-content/.test(vp), numeric: /^(numeric|decimal|tel|number)$/.test(mode), enter: el.getAttribute('enterkeyhint') || (el.type === 'search' ? 'search' : el.form ? 'go' : ''), prev: i > 0, next: i >= 0 && i < n - 1 });
   }, true);
   document.addEventListener('focusout', () => {
     clearTimeout(kbTimer);
@@ -588,12 +600,24 @@
     document.execCommand('insertText', false, k);
   };
 
+  // Con el teclado de iOS abierto: primero se desplaza el documento; si el campo sigue tapado (un
+  // campo fijo abajo, como el de un chat, o el final de la página), Safari desplaza toda la vista
+  // hacia arriba sin cambiar innerHeight. Eso último lo hace el simulador (mensaje «pan»).
   const revealFocused = (overlap) => {
     const el = deepActive();
     if (!editable(el) || !overlap) return;
-    const r = el.getBoundingClientRect();
-    const limit = innerHeight - overlap - 16;
-    if (r.bottom > limit) scrollBy({ top: r.bottom - limit, behavior: 'smooth' });
+    const limit = innerHeight - overlap - 12;
+    const need = () => Math.max(0, Math.ceil(el.getBoundingClientRect().bottom - limit));
+    let fixed = false;
+    for (let a = el; a && a.nodeType === 1; a = a.parentElement) {
+      const pos = getComputedStyle(a).position;
+      if (pos === 'fixed' || pos === 'sticky') { fixed = true; break; }
+    }
+    if (fixed) { send({ t: 'pan', y: need() }); return; }
+    const d = need();
+    if (!d) return;
+    scrollBy({ top: d, behavior: 'smooth' });
+    setTimeout(() => { if (deepActive() === el) send({ t: 'pan', y: need() }); }, 380);
   };
 
   /* ---------- color de la página (para teñir las barras como Safari y Chrome) ---------- */
@@ -619,10 +643,13 @@
     if (!color && document.body) color = bgAt(document.elementFromPoint(innerWidth / 2, 2)) || bgAt(document.body);
     if (!color) color = getComputedStyle(document.documentElement).backgroundColor;
     if (clear(color)) color = '#ffffff';
-    const key = color + meta;
+    // color del pie (Safari tiñe con él la franja de su barra inferior)
+    let bottom = document.body ? bgAt(document.elementFromPoint(innerWidth / 2, innerHeight - 2)) : '';
+    if (clear(bottom)) bottom = color;
+    const key = color + meta + bottom;
     if (key === lastTheme) return;
     lastTheme = key;
-    send({ t: 'theme', color, meta });
+    send({ t: 'theme', color, meta, bottom });
   };
   const queueTheme = () => { if (!themeQueued) { themeQueued = true; requestAnimationFrame(theme); } };
 
@@ -791,6 +818,25 @@
         const mx = r.scrollWidth - innerWidth;
         send({ t: 'scroll', y: my > 0 ? scrollY / my : 0, x: mx > 0 ? scrollX / mx : 0 });
       });
+    }, { passive: true });
+  }
+
+  // Barra de Safari en iPhone: se minimiza al bajar el documento y vuelve al subir, arriba del todo
+  // o al llegar al final. Como en iOS, el scroll de un contenedor interno (un chat) no la mueve.
+  if (c.touchDevice) {
+    let lastY = scrollY, acc = 0, min = false;
+    addEventListener('scroll', (e) => {
+      if (e.target !== document && e.target !== document.documentElement) return;
+      if (fsState) { lastY = scrollY; return; } // la captura de página completa desplaza sola: la barra no se mueve
+      const y = scrollY, dy = y - lastY;
+      lastY = y;
+      const r = root();
+      acc = Math.sign(dy) === Math.sign(acc) ? acc + dy : dy;
+      let want = min;
+      if (y <= 4 || y + innerHeight >= r.scrollHeight - 2) want = false;
+      else if (acc > 28) want = true;
+      else if (acc < -28) want = false;
+      if (want !== min) { min = want; acc = 0; send({ t: 'bar', min }); }
     }, { passive: true });
   }
 
@@ -1653,6 +1699,8 @@
     if (!m || m.__vm !== 1) return;
     if (m.t === 'key') pressKey(m.k);
     else if (m.t === 'kbh') revealFocused(m.h);
+    else if (m.t === 'kbnav') moveField(m.d);
+    else if (m.t === 'kbdone') deepActive()?.blur();
     else if (m.t === 'ptr') ptrOn = !!m.on;
     else if (m.t === 'sy') { sy = !!m.on; if (sy) reportScroll(); }
     else if (m.t === 'env' && m.env) applyEnv(m.env);

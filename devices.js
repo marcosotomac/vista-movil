@@ -130,9 +130,14 @@ export function layout(d, land, mode, cw, ch) {
       if (!(ios && phoneLand)) L.status = phoneLand ? 24 : STATUS[d.frame];
       if (ios && phoneLand) L.left = L.right = CUTOUT_SIDE[d.frame] || 0;
       if (mode === 'browser' && ios && !tablet && !land) {
-        // Safari en iOS 26: la barra flota sobre la página y el contenido llega hasta abajo
+        // Safari en iOS 26: la barra flota abajo. Como en el iPhone, la web termina justo encima
+        // (lo fijo abajo, como el campo de un chat, nunca queda tapado). Al bajar con el scroll la
+        // barra se minimiza a una cápsula y la web gana ese alto (cambia innerHeight, como en iOS).
         L.floatBar = true;
         L.homeOverlay = homeH;
+        const home = d.frame === 'home';
+        L.bottomBar = home ? 66 : 88;     // margen inferior + barra de 50 + respiro
+        L.floatMin = home ? 30 : 44;      // con la barra minimizada
       } else {
         L.home = homeH;
       }
@@ -140,6 +145,9 @@ export function layout(d, land, mode, cw, ch) {
         if (ios && !tablet && land) L.topBar = 44;
         else if (ios && tablet) L.topBar = 50;
         else if (!ios) L.topBar = 56;
+        // Chrome en Android: la barra de direcciones se va con el scroll hacia abajo y vuelve al subir;
+        // Safari en iPhone horizontal también esconde la suya
+        L.hideTop = !tablet && L.topBar > 0;
       }
     }
   }

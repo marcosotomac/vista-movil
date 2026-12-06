@@ -367,7 +367,7 @@ body.present #panes { align-items: center; }
   contain: layout paint;
   isolation: isolate;
 }
-.screen > iframe { position: absolute; border: 0; display: block; background: #fff; color-scheme: normal; z-index: 1; }
+.screen > iframe { position: absolute; border: 0; display: block; background: #fff; color-scheme: normal; z-index: 1; transition: transform .36s var(--spring); }
 
 .cutout { position: absolute; background: #000; z-index: 9; pointer-events: none; display: none; }
 .f-island .cutout { display: block; width: 124px; height: 36px; border-radius: 20px; top: 11px; left: 50%; margin-left: -62px; }
@@ -485,7 +485,17 @@ body.present #panes { align-items: center; }
 .br-top { background: var(--bar-bg); color: var(--bar-fg); box-shadow: 0 .5px 0 color-mix(in srgb, currentColor 14%, transparent); justify-content: center; }
 .br-top .omni { width: 62%; height: 32px; border-radius: 9px; font-size: 13px; }
 .os-android .br-top { padding: 0 12px; box-shadow: none; }
-.os-android .br-top .omni { width: 100%; justify-content: flex-start; height: 40px; border-radius: 20px; padding: 0 16px; font-size: 15px; }
+/* barra superior que se va con el scroll (Chrome en Android, Safari horizontal): pasa bajo la de estado */
+.br-top { transition: transform .3s var(--spring); }
+.tb-min .br-top { transform: translateY(-100%); }
+.sys-top { z-index: 4; }
+.screen > iframe { transition: transform .36s var(--spring), top .3s var(--spring); }
+.os-android .br-top .omni { flex: 1; min-width: 0; width: auto; justify-content: flex-start; height: 40px; border-radius: 20px; padding: 0 16px; font-size: 15px; }
+/* Chrome: contador de pestañas y menú ⋮ a la derecha de la barra */
+.cr-tabs, .cr-menu { display: none; }
+.os-android .cr-tabs { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin: 0 2px 0 14px; border: 1.8px solid currentColor; border-radius: 5px; font: 600 11px/1 Roboto, system-ui, sans-serif; }
+.os-android .cr-menu { display: block; flex: none; width: 22px; height: 22px; margin: 0 -4px 0 10px; }
+.os-android .br-top { gap: 0; }
 .sys-bottom { bottom: 0; background: var(--bar-bg); justify-content: center; }
 .sys-bottom i { position: absolute; bottom: 8px; left: 50%; width: 136px; height: 5px; margin-left: -68px; border-radius: 3px; background: var(--bar-fg); }
 .land .sys-bottom i { bottom: 6px; width: 200px; margin-left: -100px; }
@@ -510,12 +520,22 @@ body.present #panes { align-items: center; }
   -webkit-backdrop-filter: blur(20px) saturate(1.8);
   backdrop-filter: blur(20px) saturate(1.8);
   box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 8px 24px rgba(0, 0, 0, .12);
-  transition: opacity .22s, transform .34s var(--spring);
+  transition: opacity .22s, transform .34s var(--spring),
+    left .42s var(--spring), right .42s var(--spring), bottom .42s var(--spring), height .42s var(--spring), border-radius .42s var(--spring), padding .42s var(--spring);
 }
 .f-home .float-bar { bottom: 8px; }
-.fb-i { width: 22px; height: 22px; margin: 0 8px; flex: none; opacity: .85; }
-.fb-addr { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; height: 38px; border-radius: 19px; background: rgba(0, 0, 0, .05); font-size: 15px; padding: 0 12px; }
-.fb-addr .host { white-space: nowrap; }
+.fb-i { width: 22px; height: 22px; margin: 0 8px; flex: none; opacity: .85; transition: width .42s var(--spring), margin .42s var(--spring), opacity .2s; }
+.fb-addr { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; height: 38px; border-radius: 19px; background: rgba(0, 0, 0, .05); font-size: 15px; padding: 0 12px; transition: height .42s var(--spring), font-size .42s var(--spring), background-color .3s; }
+.fb-addr .host { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-addr .lock { transition: width .3s, opacity .2s; }
+/* franja bajo la barra: Safari la tiñe con el pie de la página */
+.screen.fb { background: var(--page-bottom, var(--page-bg)); }
+/* minimizada al bajar con el scroll: cápsula pequeña con el dominio, como en iOS 26 */
+.fb-min .float-bar { left: 30%; right: 30%; bottom: 14px; height: 26px; padding: 0; border-radius: 13px; cursor: pointer; }
+.f-home .fb-min .float-bar { bottom: 4px; }
+.fb-min .fb-i { width: 0; margin: 0; opacity: 0; }
+.fb-min .fb-addr { height: 26px; font-size: 12px; background: transparent; padding: 0 10px; }
+.fb-min .fb-addr .lock { width: 0; opacity: 0; }
 .dark-page .float-bar { color: #f5f5f7; background: rgba(38, 38, 42, .72); box-shadow: 0 0 0 .5px rgba(255, 255, 255, .12), 0 8px 24px rgba(0, 0, 0, .35); }
 .dark-page .fb-addr { background: rgba(255, 255, 255, .09); }
 .kb-open .float-bar { opacity: 0; transform: translateY(24px); pointer-events: none; }
@@ -542,6 +562,18 @@ body.present #panes { align-items: center; }
   color: #000;
   touch-action: none;
 }
+/* barra de formularios de Safari (iOS 26): cápsula ‹ › y botón ✓, flotando sobre el teclado */
+.kb-acc { position: absolute; left: 8px; right: 8px; top: -50px; height: 44px; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
+.acc-nav, .acc-b[data-acc="done"] {
+  pointer-events: auto; height: 44px; border-radius: 22px;
+  background: rgba(250, 250, 252, .78); -webkit-backdrop-filter: blur(18px) saturate(1.8); backdrop-filter: blur(18px) saturate(1.8);
+  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 6px 18px rgba(0, 0, 0, .14);
+}
+.acc-nav { display: flex; padding: 0 4px; }
+.acc-b { width: 44px; height: 44px; border: 0; padding: 0; display: grid; place-items: center; background: transparent; color: #1d1d1f; border-radius: 22px; }
+.acc-b svg { width: 22px; height: 22px; }
+.acc-b:disabled { color: rgba(60, 60, 67, .3); }
+.acc-b[data-acc="done"] { width: 44px; background: #0a84ff; color: #fff; box-shadow: 0 6px 18px rgba(10, 132, 255, .3); }
 .kb.open { transform: none; visibility: visible; transition: transform .36s var(--spring), visibility 0s; }
 .kb .kr { display: flex; justify-content: center; gap: 6px; padding: 0 0; }
 .kb .k {

@@ -242,6 +242,8 @@ function createPane(cfg, { animate = true } = {}) {
   $('.close', node).addEventListener('click', () => removePane(p));
   $('.shot', node).addEventListener('click', (e) => shotMenu(p, e.currentTarget));
   $('.precise', node).addEventListener('click', () => openPrecise(p));
+  // tocar la cápsula minimizada de Safari vuelve a mostrar la barra completa
+  p.parts.floatBar.addEventListener('click', () => setBarMin(p, false));
   $('.savedev', node).addEventListener('click', (e) => saveDevicePrompt(p, e.currentTarget));
   for (const [cls, key] of [['.cw', 'cw'], ['.ch', 'ch']]) {
     const input = $(cls, node);
@@ -304,6 +306,9 @@ function render(p) {
   show(brTop, L.topBar, `top:${L.status}px;height:${L.topBar}px`);
   show(sysBottom, L.home, `height:${L.home}px`);
   floatBar.style.display = L.floatBar ? 'flex' : 'none';
+  p.barMin = false;
+  p.screen.classList.remove('fb-min', 'tb-min');
+  p.screen.classList.toggle('fb', !!L.floatBar);
   homeOv.style.display = L.homeOverlay ? 'block' : 'none';
   progress.style.top = L.top + 'px';
   if (p.iframe) {
@@ -347,7 +352,7 @@ function syncClockTimer() {
 }
 
 // Tiñe la barra de estado y la de direcciones con el color de la página, como Safari y Chrome
-function applyTheme(p, color, meta) {
+function applyTheme(p, color, meta, bottom) {
   const page = rgbOf(color);
   const pageDark = isDark(page);
   const bar = p.os === 'android' && !meta ? [255, 255, 255] : page;
@@ -357,10 +362,12 @@ function applyTheme(p, color, meta) {
   s.setProperty('--bar-bg', css(bar));
   s.setProperty('--bar-fg', barDark ? '#fff' : '#000');
   s.setProperty('--home', pageDark ? '#fff' : '#000');
+  // Safari tiñe la franja de la barra inferior con el color del pie de la página
+  s.setProperty('--page-bottom', css(rgbOf(bottom || color)));
   p.screen.classList.toggle('dark-page', pageDark);
 }
 function resetTheme(p) {
-  for (const k of ['--page-bg', '--bar-bg', '--bar-fg', '--home']) p.screen.style.removeProperty(k);
+  for (const k of ['--page-bg', '--bar-bg', '--bar-fg', '--home', '--page-bottom']) p.screen.style.removeProperty(k);
   p.screen.classList.remove('dark-page');
 }
 
@@ -718,6 +725,20 @@ function buildKb(p, layer) {
   kb.replaceChildren();
   kb.classList.toggle('upper', p.kbShift && layer === 'letters');
   const row = (...keys) => { const r = el('div', { className: 'kr' }); r.append(...keys); kb.append(r); return r; };
+  // barra de formularios de Safari en iOS: ‹ › para pasar de campo y ✓ para cerrar el teclado
+  if (ios) {
+    const b = (a, label, ico, on = true) => {
+      const x = el('button', { className: 'acc-b', title: label, ariaLabel: label, disabled: !on });
+      x.dataset.acc = a;
+      x.append(icon(ico));
+      return x;
+    };
+    const nav = el('div', { className: 'acc-nav' });
+    nav.append(b('prev', 'Campo anterior', 'i-acc-up', !!p.kbPrev), b('next', 'Campo siguiente', 'i-acc-down', !!p.kbNext));
+    const acc = el('div', { className: 'kb-acc' });
+    acc.append(nav, b('done', 'OK', 'i-acc-done'));
+    kb.append(acc);
+  }
   row(...[...rows[0]].map((c) => key('ch', { k: c }, c)));
   row(...[...rows[1]].map((c) => key('ch', { k: c }, c)));
   const left = layer === 'letters'
@@ -729,7 +750,8 @@ function buildKb(p, layer) {
   const enter = key('sp enter' + (ENTER_LABEL[p.kbEnter] && p.kbEnter !== 'next' ? ' go' : ''), { a: 'enter' }, label);
   if (ios) row(modeKey, key('space', { k: ' ' }, 'espacio'), enter);
   else row(modeKey, key('ch', { k: ',' }, ','), key('space', { k: ' ' }, 'Español'), key('ch', { k: '.' }, '.'), enter);
-  const footH = ios ? (p.land ? 22 : 48) : 6;
+  // franja bajo las teclas: la del indicador de inicio; los iPhone con botón no la tienen
+  const footH = ios ? (p.land ? 22 : deviceOf(p).frame === 'home' ? 4 : 48) : 6;
   kb.append(el('div', { className: 'foot', style: `height:${footH}px` }));
   p.kbLayer = layer;
 }
@@ -747,6 +769,13 @@ function initKeyboard(p) {
   };
   kb.addEventListener('pointerdown', (e) => {
     e.preventDefault(); // mantiene el foco dentro de la página del teléfono
+    const acc = e.target.closest('[data-acc]');
+    if (acc) {
+      if (acc.disabled) return;
+      const a = acc.dataset.acc;
+      p.iframe?.contentWindow?.postMessage(a === 'done' ? { __vm: 1, t: 'kbdone' } : { __vm: 1, t: 'kbnav', d: a === 'prev' ? -1 : 1 }, '*');
+      return;
+    }
     const k = e.target.closest('.k');
     if (!k) return;
     k.classList.add('down');
@@ -774,9 +803,12 @@ function initKeyboard(p) {
   kb.addEventListener('pointercancel', stop);
 }
 
+const ACC_H = 52;
 function showKb(p, info) {
   if (!S.keyboard || p.os === 'desktop') return;
   p.kbEnter = info.enter || '';
+  p.kbPrev = !!info.prev;
+  p.kbNext = !!info.next;
   p.kbShift = false;
   buildKb(p, info.numeric ? 'nums' : 'letters');
   const L = p.L;
@@ -785,15 +817,34 @@ function showKb(p, info) {
   p.kb.classList.add('open');
   p.screen.classList.add('kb-open');
   p.kbOpen = true;
-  const h = p.kb.offsetHeight;
-  if (android) {
-    // Android reduce el viewport; iOS superpone el teclado
-    p.iframe.style.height = Math.max(120, L.vh - h + (L.bottom - L.home)) + 'px';
+  // en iOS la barra de formularios flota sobre el teclado y también tapa la página
+  const h = p.kb.offsetHeight + (android ? 0 : ACC_H);
+  const kbTop = L.sh - (android ? L.home : 0) - h;
+  const overlap = Math.max(0, viewTop(p) + viewH(p) - kbTop);
+  if (android && info.resizes) {
+    // la página pidió interactive-widget=resizes-content: Chrome achica el viewport
+    p.iframe.style.height = Math.max(120, viewH(p) - overlap) + 'px';
     requestAnimationFrame(() => p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'kbh', h: 1 }, '*'));
   } else {
-    const below = L.sh - (L.top + L.vh);
-    p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'kbh', h: Math.max(0, h - below) }, '*');
+    // iOS y Chrome por defecto (desde la versión 108): el teclado tapa la página sin cambiar
+    // innerHeight; se desplaza el documento y, si no alcanza, toda la vista
+    p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'kbh', h: overlap }, '*');
   }
+}
+
+// Viewport real según la barra del navegador: Safari en iPhone minimiza su cápsula inferior y
+// Chrome en Android esconde la barra superior; en ambos la web gana ese alto (cambia innerHeight)
+const barGain = (p) => (!p.barMin ? 0 : p.L.floatBar ? p.L.bottomBar - p.L.floatMin : p.L.hideTop ? p.L.topBar : 0);
+const viewH = (p) => p.L.vh + barGain(p);
+const viewTop = (p) => p.L.top - (p.barMin && !p.L.floatBar && p.L.hideTop ? p.L.topBar : 0);
+
+function setBarMin(p, min) {
+  // con teclado la barra está oculta, pero el estado sigue a la página
+  if (!(p.L.floatBar || p.L.hideTop) || p.barMin === min || captureBusy) return;
+  p.barMin = min;
+  p.screen.classList.toggle(p.L.floatBar ? 'fb-min' : 'tb-min', min);
+  if (p.iframe) { p.iframe.style.height = viewH(p) + 'px'; p.iframe.style.top = viewTop(p) + 'px'; }
+  p.parts.progress.style.top = viewTop(p) + 'px';
 }
 
 function hideKb(p, instant = false) {
@@ -806,7 +857,8 @@ function hideKb(p, instant = false) {
     p.kb.style.transition = '';
   } else p.kb.classList.remove('open');
   p.screen.classList.remove('kb-open');
-  if (p.iframe) p.iframe.style.height = p.L.vh + 'px';
+  p.panY = 0;
+  if (p.iframe) { p.iframe.style.height = viewH(p) + 'px'; p.iframe.style.transform = ''; }
 }
 
 /* ---------- navegación ---------- */
@@ -847,11 +899,17 @@ addEventListener('message', (e) => {
   switch (m.t) {
     case 'nav': onNav(p, m); overlayFrameReady(p); takeFrameReady(p, m.url, m.ready); if (m.ready) qaFrameReady(p); break;
     case 'focus': setActive(p); break;
-    case 'theme': applyTheme(p, m.color, m.meta); break;
+    case 'theme': applyTheme(p, m.color, m.meta, m.bottom); break;
+    case 'bar': setBarMin(p, !!m.min); break;
+    case 'pan':
+      if (!p.kbOpen || !p.iframe) break;
+      p.panY = Math.max(0, m.y);
+      p.iframe.style.transform = p.panY ? `translateY(${-p.panY}px)` : '';
+      break;
     case 'ptr':
       if (!touchesVisible()) break;
       if (m.out) hideDot(p);
-      else moveDot(p, p.L.left + m.x, p.L.top + m.y, m.d);
+      else moveDot(p, p.L.left + m.x, p.L.top + m.y - (p.panY || 0), m.d);
       break;
     case 'kb': if (m.show) showKb(p, m); else hideKb(p); break;
     case 'log': addLog(p, m); break;
@@ -892,6 +950,7 @@ function onNav(p, m) {
     if (m.title) document.title = `${m.title} · Vista Móvil`;
   }
   if (!changed) return;
+  setBarMin(p, false); // una página nueva abre con la barra completa
   logNav(p, m.url);
   if (p.kbOpen) hideKb(p);
   if (S.syncNav && panes.length > 1 && Date.now() > p.expectUntil && !sameUrl(m.url, S.url)) {
