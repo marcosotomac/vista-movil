@@ -290,6 +290,62 @@
       .replace(/\(\s*(?:any-)?hover\s*\)/gi, NO);
     const innerMatch = window.matchMedia;
     window.matchMedia = function matchMedia(q) { return innerMatch.call(this, fixQuery(q)); };
+
+    // Las reglas @media (hover/pointer) de las hojas de estilo también responden como en el teléfono:
+    // sin esto, el mouse activaría los estilos «solo con puntero fino» (p. ej. hover: de Tailwind).
+    // Cada hoja se reescribe una sola vez; las de otro origen sin CORS no son legibles y quedan igual.
+    const HOVERQ = /(?:hover|pointer)/i;
+    const seen = new WeakSet();
+    const fixMedia = (ml) => {
+      const t = ml?.mediaText;
+      if (!t || !HOVERQ.test(t)) return;
+      const n = fixQuery(t);
+      if (n !== t) { try { ml.mediaText = n; } catch {} }
+    };
+    const fixRules = (rules) => {
+      for (const r of rules) {
+        if (r instanceof CSSMediaRule) fixMedia(r.media);
+        if (r instanceof CSSImportRule) { fixMedia(r.media); fixSheet(r.styleSheet); }
+        if (r.cssRules) fixRules(r.cssRules); // @media, @supports, @layer y @container anidados
+      }
+    };
+    function fixSheet(sh) {
+      if (!sh || seen.has(sh)) return;
+      let rules;
+      try { rules = sh.cssRules; } catch { return; }
+      seen.add(sh);
+      fixMedia(sh.media);
+      fixRules(rules);
+    }
+    let scanQueued = false;
+    const scan = () => {
+      scanQueued = false;
+      for (const sh of document.styleSheets) fixSheet(sh);
+      for (const sh of document.adoptedStyleSheets) fixSheet(sh);
+    };
+    const queueScan = () => { if (!scanQueued) { scanQueued = true; queueMicrotask(scan); } };
+    const isSheetNode = (n) => n.nodeName === 'STYLE' || n.nodeName === 'LINK';
+    new MutationObserver((list) => {
+      for (const m of list) {
+        if (isSheetNode(m.target)) { queueScan(); return; }
+        for (const n of m.addedNodes) if (isSheetNode(n)) { queueScan(); return; }
+      }
+    }).observe(document, { childList: true, subtree: true });
+    // <link> termina de cargar después de insertarse; load no burbujea pero se ve en captura
+    document.addEventListener('load', (e) => { if (e.target?.nodeName === 'LINK') queueScan(); }, true);
+    // CSS-in-JS en producción inserta reglas sueltas; las hojas construidas se reescriben al reemplazarlas
+    const SP = CSSStyleSheet.prototype;
+    const insertRule = SP.insertRule;
+    SP.insertRule = function (rule, index) {
+      const i = insertRule.apply(this, arguments);
+      if (HOVERQ.test(rule)) { try { const r = this.cssRules[i]; if (r instanceof CSSMediaRule) fixMedia(r.media); if (r.cssRules) fixRules(r.cssRules); } catch {} }
+      return i;
+    };
+    const replaceSync = SP.replaceSync;
+    SP.replaceSync = function (text) { replaceSync.call(this, text); seen.delete(this); fixSheet(this); };
+    const replace = SP.replace;
+    SP.replace = function (text) { return replace.call(this, text).then((sh) => { seen.delete(sh); fixSheet(sh); return sh; }); };
+    document.addEventListener('DOMContentLoaded', queueScan, { once: true });
   }
 
   /* ---------- estilos ---------- */
