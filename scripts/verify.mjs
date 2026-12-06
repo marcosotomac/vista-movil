@@ -79,7 +79,7 @@ test('timeline: detección de pausas 4× y zoom suave sin bordes negros', () => 
   assert.ok(crop.sy >= 0 && crop.sy + crop.sh <= 1920.001);
 });
 
-test('mp4: preserva discontinuidades tfdt en video (stts) y audio (elst)', () => {
+test('mp4: preserva discontinuidades tfdt (stts/elst) y alinea el video a la rejilla de 60 fps', () => {
   const dummy = new Uint8Array(4096);
   const mkTrack = (handler, ts, samples) => ({
     id: handler === 'vide' ? 1 : 2,
@@ -125,6 +125,20 @@ test('mp4: preserva discontinuidades tfdt en video (stts) y audio (elst)', () =>
     }
   }
   assert.equal(foundEmptyEdit, true, 'Falta edición vacía elst para el hueco de audio');
+
+  // MediaRecorder sella con vaivén y a veces entrega dos frames juntos: salen en slots exactos de 1/60 s
+  // y la pausa (pantalla quieta) se conserva como un único hueco múltiplo de la rejilla
+  const jitter = [0, 490, 1010, 1495, 1512, 2600, 9000].map((dts, k) => ({ offset: k * 10, size: 10, dur: 500, dts, cto: 0, key: k === 0 }));
+  const vfr = mp4.writeMp4({ buffer: dummy.buffer, tracks: [mkTrack('vide', 30000, jitter)] });
+  const vv = new DataView(vfr.buffer, vfr.byteOffset, vfr.byteLength);
+  let stts = null;
+  for (let i = 4; i < vfr.byteLength - 8 && !stts; i++) {
+    if (vfr[i] === 0x73 && vfr[i + 1] === 0x74 && vfr[i + 2] === 0x74 && vfr[i + 3] === 0x73) {
+      const n = vv.getUint32(i + 8);
+      stts = Array.from({ length: n }, (_, k) => [vv.getUint32(i + 12 + k * 8), vv.getUint32(i + 16 + k * 8)]);
+    }
+  }
+  assert.deepEqual(stts, [[5, 500], [1, 6500], [1, 500]]);
 });
 
 test('keyhud: agrupa texto consecutivo y repeticiones de teclas especiales', () => {
@@ -146,6 +160,58 @@ test('devices: catálogo sin IDs duplicados y todos los marcos definidos', () =>
     assert.ok(devices.FRAMES[d.frame], `Marco inexistente: ${d.frame}`);
     assert.ok(d.w > 0 && d.h > 0);
   }
+});
+
+const motion = await import(path.join(ROOT, 'motion.js'));
+
+test('motion: resorte exacto converge sin rebote y es estable con dt grande', () => {
+  let x = 0, v = 0;
+  for (let i = 0; i < 120; i++) {
+    [x, v] = motion.springTo(x, v, 100, motion.CURSOR.GLIDE, 1 / 60);
+    assert.ok(x <= 100 + 1e-9, 'críticamente amortiguado: no sobrepasa el objetivo');
+  }
+  assert.ok(Math.abs(100 - x) < 0.01);
+  const [xb] = motion.springTo(0, 0, 100, motion.CURSOR.PRESS, 0.5);
+  assert.ok(xb > 99 && xb <= 100);
+});
+
+test('motion: desenfoque solo con movimiento real, leve y con la dirección del paneo', () => {
+  const W = 1080, H = 1920;
+  const still = { z: 1.5, cx: 500, cy: 900 };
+  assert.equal(motion.cameraBlur(still, { ...still }, 1 / 60, W, H), null);
+  assert.equal(motion.cameraBlur(still, { ...still, cx: 520 }, 0.5, W, H), null, 'un salto tras una pausa no es movimiento');
+  const pan = motion.cameraBlur(still, { ...still, cx: 506 }, 1 / 60, W, H);
+  assert.ok(pan && pan.a === 0 && pan.bx < 0 && Math.abs(pan.by) < 1e-9, 'la cámara va a la derecha: el contenido se desplaza a la izquierda');
+  assert.ok(Math.abs(pan.len - 4.5) < 1e-6, '6 px de cámara × zoom 1.5 × obturador 180°');
+  const fast = motion.cameraBlur(still, { ...still, cx: 800 }, 1 / 60, W, H);
+  assert.ok(Math.abs(fast.len - motion.BLUR_MAX * W) < 1e-6, 'estela limitada');
+  const zoom = motion.cameraBlur({ z: 1, cx: W / 2, cy: H / 2 }, { z: 1.02, cx: W / 2, cy: H / 2 }, 1 / 60, W, H);
+  assert.ok(zoom.a > 0 && Math.abs(zoom.a * W / 2 + zoom.bx) < 1e-6, 'acercamiento radial desde el centro');
+  const crop = motion.cropCamera({ sx: 100, sy: 200, sw: 540, sh: 960 }, W);
+  assert.deepEqual(crop, { z: 2, cx: 370, cy: 680 });
+});
+
+test('motion: dedo suavizado reaparece en su sitio, se pega al tocar y la onda sigue la curva de la interfaz', () => {
+  const k = new motion.SmoothCursor();
+  k.input('hover', 10, 10, 19, 0);
+  assert.equal(k.x, 10);
+  k.input('hover', 210, 10, 19, 0);
+  k.step(16, 1 / 60);
+  assert.ok(k.x > 10 && k.x < 210, 'se desliza, no salta');
+  k.input('out', 0, 0, 0, 20);
+  let t = 20;
+  while (k.vis > 0) { t += 16; k.step(t, 1 / 60); }
+  k.input('down', 600, 400, 19, t);
+  assert.equal(k.x, 600, 'tras ocultarse aparece donde se toca');
+  assert.equal(k.ripples.length, 1);
+  let moving = true;
+  for (let i = 0; i < 60 && moving; i++) { t += 16; moving = k.step(t, 1 / 60); }
+  assert.equal(k.ripples.length, 0);
+  assert.equal(motion.rippleEase(0), 0);
+  assert.equal(motion.rippleEase(1), 1);
+  let prev = 0;
+  for (let i = 1; i <= 20; i++) { const e = motion.rippleEase(i / 20); assert.ok(e >= prev); prev = e; }
+  assert.ok(motion.rippleEase(0.2) > 0.6, 'arranque rápido como cubic-bezier(.16, 1, .3, 1)');
 });
 
 console.log(`\nTodo verificado: ${passed} comprobaciones en verde.`);
