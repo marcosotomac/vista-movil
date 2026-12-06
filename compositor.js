@@ -11,7 +11,7 @@ let W = 0, H = 0;           // tamaño del lienzo (0 = el de la captura)
 // encima de ~3,3 MP (medido en Apple M3: 3140 × 2112 sale a 20–25 fps). Los teléfonos quedan
 // por debajo; un escritorio grande se escala con filtro de alta calidad y va a 60 fps reales.
 export const MAX_PX = 3.3e6;
-let round = 0;              // radio de las esquinas (fracción del ancho) cuando se graba solo la pantalla
+let round = 0;              // radio de las esquinas (fracción del ancho; o [sup. izq., sup. der., inf. der., inf. izq.] si difieren)
 let bg = '#e8e8eb';
 let bgImg = null;            // fondo pintado (degradado o imagen) al tamaño del lienzo
 let blurBg = false;          // fondo = el propio contenido desenfocado (solo pantalla)
@@ -207,8 +207,15 @@ function step(now) {
 // «Solo pantalla»: fondo, sombra y esquinas en una máscara pintada una vez. Cada frame es
 // solo la captura y la máscara encima; un clip redondeado por frame bajaba a ~37 fps en 1440².
 let plate = null, plateKey = '';
+// Radios en px de las cuatro esquinas para un rectángulo de ancho r.w
+function radFor(r) {
+  const f = Array.isArray(round) ? round : [round, round, round, round];
+  return f.map((x) => Math.max(0, x || 0) * r.w);
+}
+const radKey = (rad) => [].concat(rad).map((x) => x.toFixed(1)).join(',');
+
 function plateFor(r, rad) {
-  const key = `${W}x${H}:${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}:${bgImg ? 'img' : bg}:${rad.toFixed(1)}:${shadowK}:${hw && crop ? JSON.stringify(crop) : ''}`;
+  const key = `${W}x${H}:${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}:${bgImg ? 'img' : bg}:${radKey(rad)}:${shadowK}:${hw && crop ? JSON.stringify(crop) : ''}`;
   if (plate && key === plateKey) return plate;
   plate?.close?.();
   plate = new OffscreenCanvas(W, H);
@@ -270,7 +277,7 @@ function drawBlurBg(q) {
 // Solo la sombra de la pantalla (hueco transparente), para dibujar sobre el fondo desenfocado
 let shade = null, shadeKey = '';
 function shadeFor(r, rad) {
-  const key = `${W}x${H}:${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}:${rad.toFixed(1)}:${shadowK}`;
+  const key = `${W}x${H}:${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}:${radKey(rad)}:${shadowK}`;
   if (shade && key === shadeKey) return shade;
   shade?.close?.();
   const c0 = new OffscreenCanvas(W, H);
@@ -353,12 +360,13 @@ function ensure3d() {
       uniform sampler2D u_tex;
       uniform vec4 u_crop;
       uniform vec2 u_size;
-      uniform float u_rad;
+      uniform vec4 u_rad; // sup. izq., sup. der., inf. der., inf. izq. (y crece hacia abajo)
       uniform vec2 u_rot;
       uniform int u_mode; // 0 = sombra, 1 = dispositivo
       uniform float u_shadow;
       out vec4 outCol;
-      float sdRoundBox(vec2 p, vec2 b, float r) {
+      float sdRoundBox(vec2 p, vec2 b, vec4 rr) {
+        float r = p.x < 0.0 ? (p.y < 0.0 ? rr.x : rr.w) : (p.y < 0.0 ? rr.y : rr.z);
         vec2 q = abs(p) - b + r;
         return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
       }
@@ -444,7 +452,7 @@ function draw3d(r) {
   }
 
   const fw = src.displayWidth, fh = src.displayHeight;
-  const rad = round > 0 ? r.w * round : 0;
+  const rad = radFor(r);
   const dist = Math.max(W, H) * 2.15;
   gl.uniform2f(u.u_res, W, H);
   gl.uniform2f(u.u_size, r.w, r.h);
@@ -452,7 +460,7 @@ function draw3d(r) {
   gl.uniform1f(u.u_dist, dist);
   gl.uniform3f(u.u_cam, C.z, C.cx - W * 0.5, C.cy - H * 0.5);
   gl.uniform4f(u.u_crop, q.sx / fw, q.sy / fh, q.sw / fw, q.sh / fh);
-  gl.uniform1f(u.u_rad, rad);
+  gl.uniform4f(u.u_rad, rad[0], rad[1], rad[2], rad[3]);
   gl.uniform1f(u.u_shadow, shadowK);
 
   // pasada 1: sombra dinámica proyectada en sentido opuesto a la inclinación
@@ -640,17 +648,17 @@ function drawOverPlate(r) {
   }
   ctx.drawImage(src, q.sx, q.sy, q.sw, q.sh, r.x, r.y, r.w, r.h);
   // la máscara es suave (fondo, sombra): bilineal basta; bicúbico sobre 1440² con zoom costaba ~20 ms por frame
-  if (round) smooth('low', () => ctx.drawImage(plateFor(r, r.w * round), 0, 0));
+  if (round) smooth('low', () => ctx.drawImage(plateFor(r, radFor(r)), 0, 0));
 }
 
 // Fondo vivo desenfocado: no cabe en una máscara fija, así que la pantalla se recorta con un clip
 function drawOverBlur(r) {
   const q = srcRect();
   drawBlurBg(q);
-  smooth('low', () => ctx.drawImage(shadeFor(r, r.w * round), 0, 0));
+  smooth('low', () => ctx.drawImage(shadeFor(r, radFor(r)), 0, 0));
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(r.x, r.y, r.w, r.h, r.w * round);
+  ctx.roundRect(r.x, r.y, r.w, r.h, radFor(r));
   ctx.clip();
   ctx.drawImage(src, q.sx, q.sy, q.sw, q.sh, r.x, r.y, r.w, r.h);
   ctx.restore();
