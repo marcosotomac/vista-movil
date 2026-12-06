@@ -1140,6 +1140,13 @@ function setPointerTracking() {
 function hideDot(p) {
   if (p.dot) { cancelAnimationFrame(p.dot.raf); p.dot.raf = 0; p.dot.on = false; p.dot.down = false; }
   p.tdot.classList.remove('show', 'down');
+  if (rec?.cursorFx) rec.worker.postMessage({ type: 'focus', phase: 'out', src: p.uid });
+}
+
+// El compositor dibuja el dedo suavizado: el indicador de la interfaz no debe salir en el video
+function setCursorFx(on) {
+  rec.cursorFx = on;
+  document.body.classList.toggle('rec-cursor', on);
 }
 
 function spawnRipple(p, x, y) {
@@ -1198,7 +1205,7 @@ function screenPointer(p, e) {
 
 /* Opciones de grabación: qué se graba, formato del lienzo, zoom automático, micrófono y cámara */
 const FORMATS = { original: null, '9:16': [1080, 1920], '1:1': [1440, 1440], '16:9': [1920, 1080] };
-const REC_DEFAULTS = { kind: 'device', format: 'original', zoom: '1.5', tilt: '0', mic: false, cam: false, keys: false, bg: 'auto' };
+const REC_DEFAULTS = { kind: 'device', format: 'original', zoom: '1.5', tilt: '0', mic: false, cam: false, keys: false, cursor: true, mblur: true, bg: 'auto' };
 let bgThumb = null; // URL de la imagen de fondo guardada (o null)
 
 // Fondo que de verdad se usa: sin formato fijo no hay margen; el desenfoque necesita «Solo pantalla»
@@ -1228,6 +1235,10 @@ function reflectRecSetup() {
   $('#recsetup [data-rk="mic"]').checked = o.mic;
   $('#recsetup [data-rk="cam"]').checked = o.cam;
   $('#recsetup [data-rk="keys"]').checked = o.keys;
+  $('#recsetup [data-rk="cursor"]').checked = o.cursor;
+  $('#recsetup [data-rk="mblur"]').checked = o.mblur;
+  // sin compositor (navegador sin Insertable Streams) el video lleva el indicador de la interfaz tal cual
+  for (const r of $$('#recsetup .recfx')) r.classList.toggle('off', !canCompose);
   const kind = o.kind === 'all' && panes.length < 2 ? 'device' : o.kind;
   const eff = effectiveBg(o, kind);
   $('#recsetup .recbg').classList.toggle('off', !FORMATS[o.format]);
@@ -1253,7 +1264,7 @@ function initRecSetup() {
     save();
     reflectRecSetup();
   });
-  for (const k of ['mic', 'cam', 'keys']) {
+  for (const k of ['mic', 'cam', 'keys', 'cursor', 'mblur']) {
     $(`[data-rk="${k}"]`, pop).addEventListener('change', (e) => { S.rec = { ...recOpts(), [k]: e.target.checked }; save(); });
   }
   const file = $('#recbgfile');
@@ -1411,7 +1422,7 @@ async function beginRecording(spec) {
     const bgKind = effectiveBg(o, spec.kind);
     if (fmt && bgKind !== 'auto' && bgKind !== 'blur') rec.bgArt = await renderBackground(bgKind, fmt[0], fmt[1]).catch(() => null);
     if (!rec) return;
-    const worker = new Worker('rec-worker.js');
+    const worker = new Worker('rec-worker.js', { type: 'module' });
     rec.worker = worker;
     rec.gen = gen;
     placeRecUi(true);
@@ -1423,8 +1434,9 @@ async function beginRecording(spec) {
       type: 'init', src: proc.readable, crop, out: gen.writable, cam: camReadable,
       W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, tilt, margin: rec.margin,
       round: fmt && spec.kind === 'screen' ? 0.085 : cropDevice ? devRad : 0, bubble: rec.bubble,
-      bgImg: rec.bgArt?.bitmap || null, blur: bgKind === 'blur',
+      bgImg: rec.bgArt?.bitmap || null, blur: bgKind === 'blur', cursor: !!o.cursor, mblur: !!o.mblur,
     }, [proc.readable, gen.writable, ...(camReadable ? [camReadable] : []), ...(rec.bgArt ? [rec.bgArt.bitmap] : [])]);
+    setCursorFx(!!o.cursor);
     if (camTrack) $('video', $('#cambubble')).srcObject = new MediaStream([camTrack]);
     videoTrack = gen;
   }
@@ -1527,9 +1539,10 @@ function feedFocus(p, x, y, down) {
   p.ptrDown = down;
   // solo el dispositivo que se graba mueve la cámara (en «Todos», cualquiera); en pausa se ignora
   if (!rec?.worker || rec.paused || (rec.spec.kind !== 'all' && p !== rec.spec.pane)) return;
-  const phase = down && !was ? 'down' : down ? 'move' : was ? 'up' : (rec.fmt && +rec.opts.tilt > 0 ? 'hover' : null);
+  const phase = down && !was ? 'down' : down ? 'move' : was ? 'up' : (rec.cursorFx || (rec.fmt && +rec.opts.tilt > 0)) ? 'hover' : null;
   if (!phase) return;
-  if (phase === 'hover') {
+  // el dedo suavizado necesita cada movimiento; solo la inclinación 3D se conforma con ~30 Hz
+  if (phase === 'hover' && !rec.cursorFx) {
     const now = performance.now();
     if (now - (p.hoverT || 0) < 32) return;
     p.hoverT = now;
@@ -1543,8 +1556,12 @@ function feedFocus(p, x, y, down) {
   const g = p.focusGeo;
   if (phase === 'up') p.focusGeo = null;
   const nx = g.x0 + x * g.kx, ny = g.y0 + y * g.ky;
-  if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return;
-  rec.worker.postMessage({ type: 'focus', phase, x: nx, y: ny });
+  if (nx < 0 || nx > 1 || ny < 0 || ny > 1) {
+    if (rec.cursorFx) rec.worker.postMessage({ type: 'focus', phase: 'out', src: p.uid });
+    return;
+  }
+  // r: radio del indicador (19 px de la interfaz) en unidades normalizadas de la captura
+  rec.worker.postMessage({ type: 'focus', phase, x: nx, y: ny, r: 19 * g.kx, src: p.uid });
 }
 
 /* Teclas en pantalla: el compositor las dibuja en el video; aquí, la misma píldora sobre la guía */
@@ -1789,7 +1806,7 @@ function cleanupRecording() {
   if (bare) { rec.spec.pane.bare = false; rec.spec.pane.frozenScale = rec.prevFrozen || 0; }
   rec.target.style.removeProperty('--rec-bg');
   if (rec.bgArt) URL.revokeObjectURL(rec.bgArt.url);
-  document.body.classList.remove('rec-all');
+  document.body.classList.remove('rec-all', 'rec-cursor');
   const pane = rec.spec.pane;
   rec = null;
   if (isTakePlaying()) stopTakePlay();
@@ -1868,7 +1885,7 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
       const bgKind = effectiveBg(o, kind);
       if (fmt && bgKind !== 'auto' && bgKind !== 'blur') rec.bgArt = await renderBackground(bgKind, fmt[0], fmt[1]).catch(() => null);
       if (!rec || rec.stopRequested) return false;
-      const worker = new Worker('rec-worker.js');
+      const worker = new Worker('rec-worker.js', { type: 'module' });
       rec.worker = worker;
       rec.gen = gen;
       placeRecUi(true);
@@ -1880,8 +1897,9 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
         type: 'init', src: proc.readable, crop, out: gen.writable, cam: null,
         W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, tilt, margin: rec.margin,
         round: fmt && kind === 'screen' ? 0.085 : cropDevice ? devRad : 0, bubble: rec.bubble,
-        bgImg: rec.bgArt?.bitmap || null, blur: bgKind === 'blur',
+        bgImg: rec.bgArt?.bitmap || null, blur: bgKind === 'blur', cursor: !!o.cursor, mblur: !!o.mblur,
       }, [proc.readable, gen.writable, ...(rec.bgArt ? [rec.bgArt.bitmap] : [])]);
+      setCursorFx(!!o.cursor);
       videoTrack = gen;
     }
     setPointerTracking();
@@ -1946,7 +1964,7 @@ function updateRecUi() {
 const ed = { open: false, saved: false };
 const fmtT = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 const edSegs = () => (ed.parsed ? segmentsOf({ A: ed.a * ed.dur, B: ed.b * ed.dur, cuts: ed.cuts, idle: ed.idle, speedOn: ed.speedOn }) : []);
-const edKey = () => JSON.stringify([ed.a, ed.b, ed.cuts, ed.speedOn, ed.idle?.map((r) => r.on), ed.zooms]);
+const edKey = () => JSON.stringify([ed.a, ed.b, ed.cuts, ed.speedOn, ed.idle?.map((r) => r.on), ed.zooms, !!recOpts().mblur]);
 
 function openEditor({ parsed, full, name, marks = [], acts = [] }) {
   const card = $('#recdone');
@@ -2389,7 +2407,7 @@ function ensureRendered(onProgress) {
       finish(m.error, m.done);
     };
     const copy = ed.parsed.buffer.slice(0);
-    w.postMessage({ buffer: copy, tracks: ed.parsed.tracks, origin: originOf(ed.parsed), segments: segs, zooms: ed.zooms || [] }, [copy]);
+    w.postMessage({ buffer: copy, tracks: ed.parsed.tracks, origin: originOf(ed.parsed), segments: segs, zooms: ed.zooms || [], mblur: !!recOpts().mblur }, [copy]);
   });
   ed.renderJob = { key, promise, listeners, cancel: cancelFn };
   return promise;

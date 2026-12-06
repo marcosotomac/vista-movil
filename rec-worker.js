@@ -1,7 +1,7 @@
 // Compositor de grabación. Corre en un worker para que la interfaz no pierda ni un frame.
 // Recibe los frames del dispositivo capturado y dibuja el lienzo final: fondo, formato,
 // cámara virtual con zoom automático y burbuja de webcam. Entrega frames a una pista de video.
-'use strict';
+import { SmoothCursor, MotionBlur, cameraBlur, rippleEase, smoothstep, CURSOR, SHUTTER } from './motion.js';
 
 let W = 0, H = 0;           // tamaño del lienzo (0 = el de la captura)
 let round = 0;              // radio de las esquinas (fracción del ancho) cuando se graba solo la pantalla
@@ -17,6 +17,12 @@ let src = null;             // último frame del dispositivo
 let crop = null;            // región útil de la captura (fracciones), p. ej. solo la pantalla
 let cam = null;             // último frame de la webcam
 let bubble = { x: 0.84, y: 0.86, d: 0.24, on: false };
+let cursorOn = false;        // el compositor dibuja el dedo suavizado (la interfaz oculta el suyo)
+let mblurOn = false;         // desenfoque de movimiento en paneos y zoom de la cámara virtual
+const K = new SmoothCursor();
+let mb = null;               // pasada de desenfoque por GPU (perezosa)
+let camPrev = null;          // estado de cámara del último frame dibujado
+let fxPending = false;       // el último frame llevaba estela: se dibuja uno nítido al detenerse
 let dirty = true;
 let inflight = 0;            // frames entregados al codificador y aún sin confirmar
 const MAX_INFLIGHT = 2;     // dos en vuelo: se dibuja el siguiente mientras la GPU termina el anterior
@@ -64,6 +70,8 @@ function ensureCanvas() {
   C.cx = C.tcx = W / 2;
   C.cy = C.tcy = H / 2;
   postMessage({ type: 'size', W, H });
+  // el shader se compila durante la cuenta regresiva, no en el primer paneo
+  if (mblurOn) { mb = new MotionBlur(W, H); mb.apply(canvas, { a: 0, bx: 1, by: 0, len: 1 }); }
 }
 
 const clampView = (z, x, y) => {
@@ -80,6 +88,12 @@ function toCanvas(nx, ny) {
 function focus(m) {
   if (paused || !src || !canvas) return;
   const now = clockNow();
+  if (cursorOn) {
+    const [x, y] = m.phase === 'out' ? [0, 0] : toCanvas(m.x, m.y);
+    K.input(m.phase, x, y, (m.r || 0) * layout().w, now, m.src ?? null);
+    dirty = true;
+  }
+  if (m.phase === 'out') return;
   if (tiltLevel > 0) {
     const t = TILT_MAX[tiltLevel] || TILT_MAX[1];
     // inclinación reactiva al cursor/toque: suave y natural hacia donde ocurre la acción
@@ -147,6 +161,7 @@ function step(now) {
   C.z = Math.max(1, C.z);
   [C.cx, C.cy] = clampView(C.z, C.cx, C.cy);
   if (C.z + C.cx + C.cy + C.rx + C.ry !== before) dirty = true;
+  if (cursorOn && K.step(now, dt)) dirty = true;
 }
 
 // «Solo pantalla»: fondo, sombra y esquinas en una máscara pintada una vez. Cada frame es
@@ -408,8 +423,152 @@ function draw(now) {
   else if (blurBg && round) drawOverBlur(r);
   else drawOverPlate(r);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  fxPending = false;
+  // los efectos son un extra: si uno falla, el frame sale igual y nunca se congela el video
+  if (mblurOn) fx(applyMotionBlur, now);
+  if (cursorOn) fx(drawCursor, now);
   if (bubble.on && cam) drawBubble();
   if (keys.text) drawKeys(now);
+}
+
+/* ---------- desenfoque de movimiento: la escena se promedia a lo largo del desplazamiento real de la cámara ---------- */
+function fx(f, now) {
+  try { f(now); } catch { ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
+}
+
+function applyMotionBlur(now) {
+  const cur = { z: C.z, cx: C.cx, cy: C.cy };
+  const f = cameraBlur(camPrev, cur, camPrev ? (now - camPrev.t) / 1000 : 0, W, H);
+  camPrev = { ...cur, t: now };
+  if (!f) return;
+  mb ||= new MotionBlur(W, H);
+  const out = mb.apply(canvas, f);
+  if (!out) return;
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(out, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  fxPending = true;
+}
+
+/* ---------- dedo suavizado: trayectoria con resorte, onda al tocar y estela de movimiento ---------- */
+// Punto del lienzo (antes de la cámara) → píxel del video; en 3D replica la proyección del shader
+function project(x, y) {
+  let px = x - W / 2, py = y - H / 2;
+  if (tiltLevel > 0 && gl3d) {
+    const cy = Math.cos(C.ry), sy = Math.sin(C.ry), cx = Math.cos(C.rx), sx = Math.sin(C.rx);
+    const x1 = px * cy, z1 = -px * sy;
+    const y2 = py * cx - z1 * sx, z2 = py * sx + z1 * cx;
+    const dist = Math.max(W, H) * 2.15;
+    const k = dist / (dist - z2);
+    px = x1 * k; py = y2 * k;
+  }
+  return [W / 2 + C.z * (px - (C.cx - W / 2)), H / 2 + C.z * (py - (C.cy - H / 2))];
+}
+
+// Escala local (píxeles del video por unidad del lienzo) alrededor de un punto
+function localScale(x, y, h) {
+  const [ox, oy] = project(x, y), [ax, ay] = project(x + h, y), [bx, by] = project(x, y + h);
+  return Math.sqrt(Math.abs((ax - ox) * (by - oy) - (ay - oy) * (bx - ox))) / h;
+}
+
+// Borde difuminado de un disco (perfil gaussiano): la sombra sale de un degradado radial, sin
+// shadowBlur, así cambiar de tamaño con el zoom no cuesta nada
+function erfc(x) {
+  const t = 1 / (1 + 0.5 * Math.abs(x));
+  const y = t * Math.exp(-x * x - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
+  return x >= 0 ? y : 2 - y;
+}
+
+// El dedo de este frame, como .tdot: sombra 0 2px 8px, anillo blanco de 1 px y relleno según presión
+let dotCv = null, dotCtx = null;
+function dotFor(R, u, s, press) {
+  const need = Math.ceil(2 * (R + 15 * u) + 4);
+  if (!dotCv || dotCv.width < need) { dotCv = new OffscreenCanvas(need, need); dotCtx = dotCv.getContext('2d'); }
+  const c = dotCtx, m = dotCv.width / 2;
+  c.clearRect(0, 0, dotCv.width, dotCv.height);
+  const Rs = R * s, us = u * s, sig = 4 * us, ext = Rs + 3 * sig;
+  const g = c.createRadialGradient(m, m + 2 * us, 0, m, m + 2 * us, ext);
+  const r0 = Math.max(0, Rs - 2 * sig);
+  for (let i = 0; i <= 10; i++) {
+    const r = r0 + (ext - r0) * (i / 10);
+    // addColorStop lanza fuera de [0, 1] y r / ext puede pasarse de 1 por un ulp
+    g.addColorStop(Math.min(1, r / ext), `rgba(0, 0, 0, ${(0.18 * 0.5 * erfc((r - Rs) / (sig * Math.SQRT2))).toFixed(4)})`);
+  }
+  if (Rs - 2 * sig > 0) g.addColorStop(0, 'rgba(0, 0, 0, .18)');
+  c.fillStyle = g;
+  c.beginPath(); c.arc(m, m + 2 * us, ext, 0, Math.PI * 2); c.fill();
+  // como box-shadow, la sombra no pasa por debajo del disco
+  c.globalCompositeOperation = 'destination-out';
+  c.beginPath(); c.arc(m, m, Rs, 0, Math.PI * 2); c.fill();
+  c.globalCompositeOperation = 'source-over';
+  c.lineWidth = us;
+  c.strokeStyle = 'rgba(255, 255, 255, .65)';
+  c.beginPath(); c.arc(m, m, Rs + us / 2, 0, Math.PI * 2); c.stroke();
+  const l = (a, b) => a + (b - a) * press;
+  c.fillStyle = `rgba(${l(120, 70)}, ${l(120, 70)}, ${l(128, 78)}, ${l(0.42, 0.58)})`;
+  c.beginPath(); c.arc(m, m, Rs, 0, Math.PI * 2); c.fill();
+  return dotCv;
+}
+
+let streakCv = null, streakCtx = null, curPrev = null;
+function drawCursor(now) {
+  for (const q of K.ripples) drawRipple(q, now);
+  const vis = smoothstep(K.vis);
+  if (vis <= 0.002 || !K.r) { curPrev = null; return; }
+  const [px, py] = project(K.x, K.y);
+  const R = K.r * localScale(K.x, K.y, K.r), u = R / 19;
+  const press = smoothstep(K.pr);
+  const dot = dotFor(R, u, (0.6 + 0.4 * vis) * (1 - 0.22 * press), press);
+  // estela: lo que recorrió el dedo en pantalla durante el obturador (cámara incluida)
+  let dx = 0, dy = 0;
+  if (curPrev) {
+    const dt = (now - curPrev.t) / 1000;
+    if (dt > 0 && dt <= 0.05) { const k = SHUTTER / 60 / dt; dx = (px - curPrev.x) * k; dy = (py - curPrev.y) * k; }
+  }
+  curPrev = { x: px, y: py, t: now };
+  let len = Math.hypot(dx, dy);
+  const cap = R * 2.2;
+  if (len > cap) { dx *= cap / len; dy *= cap / len; len = cap; }
+  ctx.globalAlpha = vis;
+  if (len < 0.75) {
+    ctx.drawImage(dot, px - dot.width / 2, py - dot.height / 2);
+  } else {
+    // promedio exacto de copias a lo largo de la estela (suma premultiplicada con peso 1/n)
+    const n = Math.max(2, Math.min(14, Math.ceil(len / 1.1)));
+    const sw = Math.ceil(dot.width + Math.abs(dx)) + 2, sh = Math.ceil(dot.height + Math.abs(dy)) + 2;
+    if (!streakCv || streakCv.width < sw || streakCv.height < sh) {
+      streakCv = new OffscreenCanvas(Math.max(sw, streakCv?.width || 0), Math.max(sh, streakCv?.height || 0));
+      streakCtx = streakCv.getContext('2d');
+    }
+    const c = streakCtx;
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.clearRect(0, 0, sw, sh);
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = 1 / n;
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n - 0.5;
+      c.drawImage(dot, sw / 2 - dot.width / 2 + dx * t, sh / 2 - dot.height / 2 + dy * t);
+    }
+    ctx.drawImage(streakCv, 0, 0, sw, sh, px - sw / 2, py - sh / 2, sw, sh);
+    fxPending = true;
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Onda al tocar (como .tripple): crece y se desvanece con la misma curva que la interfaz
+function drawRipple(q, now) {
+  const e = rippleEase((now - q.t0) / CURSOR.RIPPLE_MS);
+  const a = 0.82 * (1 - e);
+  if (a <= 0.003 || !q.r) return;
+  const [px, py] = project(q.x, q.y);
+  const R = q.r * localScale(q.x, q.y, q.r), u = R / 19, s = 0.62 + 1.53 * e;
+  const arc = (rad, w, col) => { ctx.lineWidth = w; ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.stroke(); };
+  ctx.globalAlpha = a;
+  arc((R + u / 2) * s, u * s, 'rgba(0, 0, 0, .14)');
+  arc((R - 2.5 * u) * s, u * s, 'rgba(0, 0, 0, .08)');
+  arc((R - u) * s, 2 * u * s, 'rgba(255, 255, 255, .85)');
+  ctx.globalAlpha = 1;
 }
 
 // Fondo sólido o pintado; en «solo pantalla» la máscara (fondo + sombra + esquinas) va encima
@@ -532,6 +691,8 @@ function loop(now) {
     if (canvas) step(vNow);
     // mientras las teclas aparecen o se desvanecen, cada frame cambia
     if (keys.text) { const age = vNow - keys.at; if (vNow - keys.born < KEY_IN + 20 || age > KEY_HOLD - 20) dirty = true; }
+    // tras un frame con estela, uno nítido: el video nunca se queda congelado a medio movimiento
+    if (fxPending) dirty = true;
     emit(now, vNow);
   }
   raf(loop);
@@ -564,6 +725,8 @@ onmessage = (e) => {
       C.rx = C.trx = t.rest * 0.28;
     }
     margin = m.margin || margin;
+    cursorOn = !!m.cursor;
+    mblurOn = !!m.mblur;
     if (m.bubble) bubble = { ...bubble, ...m.bubble };
     writer = m.out.getWriter();
     pump(m.src, (f) => { src?.close(); src = f; ensureCanvas(); dirty = true; });
@@ -590,6 +753,8 @@ onmessage = (e) => {
       paused = true;
       pausedAt = performance.now();
       pressed = false;
+      camPrev = null;
+      curPrev = null;
     }
   } else if (m.type === 'resume') {
     if (paused) {
@@ -603,6 +768,7 @@ onmessage = (e) => {
     stopped = true;
     src?.close(); cam?.close(); bgImg?.close();
     plate?.close?.(); shade?.close?.(); halo?.close?.();
+    mb?.dispose();
     if (gl3d) {
       gl3d.lastSrc = null;
       gl3d.gl?.getExtension('WEBGL_lose_context')?.loseContext();
