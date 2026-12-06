@@ -79,8 +79,10 @@ export const GEO = {
 // bezel: [arriba, derecha, abajo, izquierda]
 export const FRAMES = {
   island: { bezel: [13, 13, 13, 13], radius: 66, screenRadius: 54 },
-  duo: { bezel: [11, 11, 11, 11], radius: 54, screenRadius: 44 },
-  'duo-open': { bezel: [11, 11, 11, 11], radius: 50, screenRadius: 40 },
+  // iPhone Duo cerrado: la bisagra queda a la izquierda, así que esas esquinas son casi rectas
+  // corners/screenCorners: [sup. izq., sup. der., inf. der., inf. izq.] en vertical
+  duo: { bezel: [14, 15, 14, 13], radius: 56, screenRadius: 42, corners: [10, 56, 56, 10], screenCorners: [6, 42, 42, 6] },
+  'duo-open': { bezel: [16, 16, 16, 16], radius: 48, screenRadius: 32 },
   notch: { bezel: [13, 13, 13, 13], radius: 60, screenRadius: 47 },
   home: { bezel: [74, 17, 74, 17], radius: 56, screenRadius: 3 },
   punch: { bezel: [11, 11, 11, 11], radius: 46, screenRadius: 36 },
@@ -91,13 +93,21 @@ export const FRAMES = {
 
 export const byId = new Map(DEVICES.map((d) => [d.id, d]));
 
+// En horizontal el dispositivo gira 90° a la izquierda: el borde superior pasa a la izquierda
 export function bezelFor(frame, land) {
   const [t, r, b, l] = FRAMES[frame].bezel;
-  return land ? [l, t, r, b] : [t, r, b, l];
+  return land ? [r, b, l, t] : [t, r, b, l];
+}
+
+// Radio de cada esquina [sup. izq., sup. der., inf. der., inf. izq.] del marco o de la pantalla
+export function cornersFor(frame, land, screen = false) {
+  const f = FRAMES[frame];
+  const c = (screen ? f.screenCorners : f.corners) || Array(4).fill(screen ? f.screenRadius : f.radius);
+  return land ? [c[1], c[2], c[3], c[0]] : c;
 }
 
 const STATUS = { island: 54, duo: 50, notch: 47, home: 20, punch: 32, tablet: 24, 'duo-open': 28 };
-const CUTOUT_SIDE = { island: 59, duo: 46, notch: 47 };
+const CUTOUT_SIDE = { island: 59, notch: 47 };
 
 // Interfaz de tablet (barra de estado fina, barra de Safari arriba): iPad y la pantalla interior del Duo
 const tabletUi = (d) => d.frame === 'tablet' || d.frame === 'duo-open';
