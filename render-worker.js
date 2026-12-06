@@ -121,10 +121,12 @@ async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
   let lastOut = -Infinity, lastKey = -Infinity;
   let seg = 0;              // primer tramo que todavía no empezó en la salida
   const minStep = 1 / FPS;
+  const minForced = 0.001; // 1 ms: garantiza monotonicidad en empalmes sin desplazar el corte respecto al audio
   const emit = (frame, tOut, srcT, force = false) => {
-    if (tOut < lastOut + minStep - 0.0005) {
-      if (!force) return; // a 4× sobran fotogramas: como máximo 60 por segundo de salida
-      tOut = lastOut + minStep;
+    if (force) {
+      if (tOut < lastOut + minForced) tOut = lastOut + minForced;
+    } else if (tOut < lastOut + minStep - 0.0005) {
+      return; // a 4× sobran fotogramas: como máximo 60 por segundo de salida
     }
     const key = tOut - lastKey >= KEY_EVERY;
     let f;
@@ -222,21 +224,21 @@ async function renderVideo(buffer, vt, origin, tl, zooms, progress) {
   if (!out.length || !avcC) throw new Error('El codificador no devolvió video');
 
   // Sin fotogramas B (latencyMode: 'realtime'), el orden de salida es el orden de decodificación;
-  // garantizamos dts estrictamente creciente para el muxer MP4.
+  // garantizamos dts estrictamente creciente sin desplazar empalmes ni exceder la duración del editor.
   const end = Math.round(tl.total * VTS);
-  const frameTicks = Math.round(VTS / FPS);
+  const minTicks = 90; // 1 ms en 90 kHz
   const dtsList = [];
-  let prevDts = -frameTicks;
+  let prevDts = -minTicks;
   for (const c of out) {
     let dts = Math.max(0, Math.round((c.ts / 1e6) * VTS));
-    if (dts < prevDts + frameTicks) dts = prevDts + frameTicks;
+    if (dts < prevDts + minTicks) dts = prevDts + minTicks;
     prevDts = dts;
     dtsList.push(dts);
   }
   const samples = out.map((c, k) => {
     const dts = dtsList[k];
-    const next = k + 1 < out.length ? dtsList[k + 1] : Math.max(end, dts + frameTicks);
-    return { dts, dur: Math.max(frameTicks, next - dts), key: c.key, data: c.data };
+    const next = k + 1 < out.length ? dtsList[k + 1] : Math.max(end, dts + minTicks);
+    return { dts, dur: Math.max(minTicks, next - dts), key: c.key, data: c.data };
   });
   return {
     track: {
