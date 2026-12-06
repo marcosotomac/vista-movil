@@ -482,7 +482,15 @@
     }, 60);
   }, true);
 
-  const secret = (el) => el?.tagName === 'INPUT' && el.type === 'password';
+  const secretEls = new WeakSet();
+  const secret = (el) => {
+    if (!el || el.tagName !== 'INPUT') return false;
+    if (el.type === 'password' || /password/i.test(el.autocomplete || '')) {
+      secretEls.add(el);
+      return true;
+    }
+    return secretEls.has(el);
+  };
   let takeRec = false, takePlaying = false, syncIn = !!c.syncInput, syncBusy = false;
   const emitAct = (ev) => {
     if (takePlaying || syncBusy) return;
@@ -917,8 +925,10 @@
         setNativeVal(el, el.value.slice(0, s0) + st.ch + el.value.slice(s1));
         try { el.setSelectionRange(s0 + st.ch.length, s0 + st.ch.length); } catch {}
         el.dispatchEvent(new InputEvent('input', { bubbles: true, data: st.ch, inputType: 'insertText' }));
-      } else if (!document.execCommand('insertText', false, st.ch)) {
-        el.textContent = (el.textContent || '') + st.ch;
+      } else if (deepActive() === el && document.execCommand('insertText', false, st.ch)) {
+        // insertText ya disparó input
+      } else if (!silent) {
+        el.appendChild(document.createTextNode(st.ch));
         el.dispatchEvent(new InputEvent('input', { bubbles: true, data: st.ch, inputType: 'insertText' }));
       }
       el.dispatchEvent(new KeyboardEvent('keyup', init));
@@ -936,9 +946,8 @@
           if (s1 > s0) { setNativeVal(el, el.value.slice(0, s0) + el.value.slice(s1)); try { el.setSelectionRange(s0, s0); } catch {} }
           else if (s0 > 0) { setNativeVal(el, el.value.slice(0, s0 - 1) + el.value.slice(s0)); try { el.setSelectionRange(s0 - 1, s0 - 1); } catch {} }
           el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
-        } else if (!document.execCommand('delete')) {
-          el.textContent = (el.textContent || '').slice(0, -1);
-          el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+        } else if (deepActive() === el) {
+          document.execCommand('delete');
         }
       } else if (st.key === 'Enter' && go && editable(el)) {
         if (el.tagName === 'TEXTAREA') {
@@ -1284,11 +1293,15 @@
     drawXray();
     send({ t: 'xray-stats', stats });
   };
-  let xrayMo = null, xrayMoTid = 0;
+  let xrayMo = null, xrayMoTid = 0, xrayMoFirst = 0;
   const scheduleXrayScan = () => {
     if (!xrayOn) return;
+    const now = performance.now();
+    if (!xrayMoFirst) xrayMoFirst = now;
+    const run = () => { xrayMoTid = 0; xrayMoFirst = 0; if (xrayOn) scanXray(); };
+    if (now - xrayMoFirst >= 1200) { clearTimeout(xrayMoTid); run(); return; }
     clearTimeout(xrayMoTid);
-    xrayMoTid = setTimeout(() => { xrayMoTid = 0; if (xrayOn) scanXray(); }, 420);
+    xrayMoTid = setTimeout(run, 420);
   };
   const setXray = (cfg) => {
     xrayCfg = { touch: !!cfg?.touch, overflow: !!cfg?.overflow, contrast: !!cfg?.contrast, thumb: !!cfg?.thumb };
@@ -1298,7 +1311,7 @@
         xrayOn = false;
         removeEventListener('scroll', queueXrayDraw, { capture: true });
         removeEventListener('resize', scanXray);
-        clearTimeout(xrayMoTid); xrayMoTid = 0;
+        clearTimeout(xrayMoTid); xrayMoTid = 0; xrayMoFirst = 0;
         xrayMo?.disconnect(); xrayMo = null;
         xrayHost?.remove();
         xrayHost = xrayRoot = null;

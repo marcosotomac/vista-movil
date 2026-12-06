@@ -156,24 +156,30 @@ function takeToPlaywright(take) {
     if (st.k === 'char' || st.k === 'selall' || (st.k === 'key' && st.key === 'Backspace')) {
       // agrupa pulsaciones seguidas sobre el mismo campo: fill() si hubo selección total, pressSequentially() si añadió texto
       const sel = st.sel;
-      let buf = '', isSecret = !!st.sec, cleared = st.k === 'selall';
+      let buf = '', isSecret = !!st.sec, cleared = st.k === 'selall', leadBs = 0;
       let j = i;
       while (j < steps.length) {
         const x = steps[j];
         if (x.sel !== sel) break;
         if (x.sec) isSecret = true;
         if (x.k === 'char') buf += x.ch;
-        else if (x.k === 'selall') { buf = ''; cleared = true; }
-        else if (x.k === 'key' && x.key === 'Backspace') buf = buf.slice(0, -1);
-        else break;
+        else if (x.k === 'selall') { buf = ''; cleared = true; leadBs = 0; }
+        else if (x.k === 'key' && x.key === 'Backspace') {
+          if (buf.length) buf = buf.slice(0, -1);
+          else if (!cleared) leadBs++;
+        } else break;
         j++;
       }
       const valExpr = isSecret ? `process.env.TEST_PASSWORD ?? '••••••••'` : q(buf);
       if (sel) {
-        const method = cleared || isSecret ? 'fill' : 'pressSequentially';
-        lines.push(`  await page.locator(${q(sel)}).${method}(${valExpr});${isSecret ? ' // contraseña omitida' : ''}`);
-      } else if (buf) {
-        lines.push(`  await page.keyboard.type(${valExpr});`);
+        for (let b = 0; b < leadBs; b++) lines.push(`  await page.locator(${q(sel)}).press('Backspace');`);
+        if (cleared || isSecret || buf) {
+          const method = cleared || isSecret ? 'fill' : 'pressSequentially';
+          lines.push(`  await page.locator(${q(sel)}).${method}(${valExpr});${isSecret ? ' // contraseña omitida' : ''}`);
+        }
+      } else {
+        for (let b = 0; b < leadBs; b++) lines.push(`  await page.keyboard.press('Backspace');`);
+        if (buf) lines.push(`  await page.keyboard.type(${valExpr});`);
       }
       i = j;
       continue;
@@ -487,9 +493,10 @@ export async function playTake(take, withVideo = false) {
         await sleep(250);
         await runSteps(run);
         if (!run.cancelled) {
-          await sleep(500);
-          finishPlay(run, false);
+          if (!run.failed) await sleep(500);
+          finishPlay(run, !!run.failed);
           ctx.stopVideoRec();
+          if (run.failed) toast('Toma detenida: la página esperada no cargó');
         }
       },
       onCancelled: () => {
@@ -512,9 +519,9 @@ export async function playTake(take, withVideo = false) {
   run.t0 = performance.now();
   await runSteps(run);
   if (!run.cancelled) {
-    await sleep(350);
-    finishPlay(run, false);
-    toast('Toma terminada');
+    if (!run.failed) await sleep(350);
+    finishPlay(run, !!run.failed);
+    toast(run.failed ? 'Toma detenida: la página esperada no cargó' : 'Toma terminada');
   }
 }
 
