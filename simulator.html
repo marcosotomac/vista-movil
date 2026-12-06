@@ -416,11 +416,6 @@
     <div class="row recbg"><span>Fondo</span>
       <div class="bgsw" data-rk="bg">
         <button data-v="auto" title="Color del escenario"></button>
-        <button data-v="niebla" title="Niebla"></button>
-        <button data-v="arena" title="Arena"></button>
-        <button data-v="salvia" title="Salvia"></button>
-        <button data-v="oceano" title="Océano"></button>
-        <button data-v="grafito" title="Grafito"></button>
         <button data-v="blur" title="Desenfoque del contenido (solo pantalla)"></button>
         <button data-v="image" title="Tu imagen…"><svg><use href="#i-plus"/></svg></button>
       </div>
@@ -437,6 +432,37 @@
     <label class="row recfx" title="Desenfoque leve en los paneos y acercamientos de la cámara, como una cámara real"><span>Desenfoque de movimiento</span><input type="checkbox" class="switch" data-rk="mblur"></label>
   </div>
   <div class="sec"><button class="rec-go" id="recgo"><i></i>Grabar</button></div>
+</div>
+
+<div class="popover" id="edstyle" hidden>
+  <div class="sec">
+    <div class="sec-title">Formato</div>
+    <div class="seg" data-sk="format"><button data-v="original">Original</button><button data-v="9:16">9:16</button><button data-v="1:1">1:1</button><button data-v="16:9">16:9</button></div>
+    <div class="row es-fmt"><span>Resolución</span><div class="seg small" data-sk="quality"><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="1440">1440p</button><button data-v="2160">4K</button></div></div>
+    <div class="row es-fmt es-bg"><span>Fondo</span>
+      <div class="bgsw" data-sk="bg">
+        <button data-v="auto" title="Color del escenario"></button>
+        <button data-v="blur" title="Desenfoque del contenido (solo pantalla)"></button>
+        <button data-v="image" title="Tu imagen"></button>
+      </div>
+    </div>
+    <label class="row es-fmt"><span>Margen</span><input type="range" class="es-range" data-sk="margin" min="0.6" max="1" step="0.01"></label>
+    <label class="row es-fmt es-radius"><span>Esquinas</span><input type="range" class="es-range" data-sk="radius" min="0" max="0.16" step="0.005"></label>
+    <label class="row es-fmt"><span>Sombra</span><input type="range" class="es-range" data-sk="shadow" min="0" max="1.6" step="0.05"></label>
+  </div>
+  <div class="sec">
+    <div class="row"><span>Zoom automático</span><div class="seg small" data-sk="zoom"><button data-v="1">No</button><button data-v="1.5">Suave</button><button data-v="2">Intenso</button></div></div>
+    <div class="row es-fmt"><span>Perspectiva 3D</span><div class="seg small" data-sk="tilt"><button data-v="0">No</button><button data-v="1">Suave</button><button data-v="2">Dinámica</button></div></div>
+    <label class="row"><span>Desenfoque de movimiento</span><input type="checkbox" class="switch" data-sk="mblur"></label>
+  </div>
+  <div class="sec">
+    <label class="row"><span>Cursor suavizado</span><input type="checkbox" class="switch" data-sk="cursor"></label>
+    <div class="row es-cur"><span>Tamaño del cursor</span><div class="seg small" data-sk="cursorSize"><button data-v="0.8">S</button><button data-v="1">M</button><button data-v="1.3">L</button><button data-v="1.7">XL</button></div></div>
+    <label class="row es-cur"><span>Ocultar cursor quieto</span><input type="checkbox" class="switch" data-sk="idleHide"></label>
+    <label class="row es-keys"><span>Teclas en pantalla</span><input type="checkbox" class="switch" data-sk="keys"></label>
+    <label class="row es-cam"><span>Cámara</span><input type="checkbox" class="switch" data-sk="cam"></label>
+    <div class="row es-cam"><span>Tamaño de la cámara</span><div class="seg small" data-sk="camSize"><button data-v="0.18">S</button><button data-v="0.24">M</button><button data-v="0.32">L</button></div></div>
+  </div>
 </div>
 
 <div id="recframe" hidden><span></span><div id="keyhud" aria-hidden="true"></div></div>
@@ -485,11 +511,6 @@
           <div class="sec-title">Fondo</div>
           <div class="bgsw ss-bg">
             <button data-sbg="transparent" title="Transparente" class="ss-tr"></button>
-            <button data-sbg="niebla" title="Niebla"></button>
-            <button data-sbg="arena" title="Arena"></button>
-            <button data-sbg="salvia" title="Salvia"></button>
-            <button data-sbg="oceano" title="Océano"></button>
-            <button data-sbg="grafito" title="Grafito"></button>
             <button data-sbg="image" title="Tu imagen"><svg><use href="#i-plus"/></svg></button>
           </div>
         </div>
@@ -539,7 +560,7 @@
 </div>
 
 <div id="recdone" role="dialog" aria-modal="true" aria-label="Editor de grabación" hidden>
-  <div class="rd-preview" title="Arrastra el video a Finder o a otra app"><div class="rd-stage"><video playsinline preload="auto" draggable="true"></video><i class="rd-zdot" hidden></i></div></div>
+  <div class="rd-preview" title="Arrastra el video a Finder o a otra app"><div class="rd-stage"><video playsinline preload="auto" draggable="true"></video><canvas class="rd-still" hidden></canvas><i class="rd-busy" hidden><b></b></i><i class="rd-zdot" hidden></i></div></div>
   <div class="rd-trim">
     <canvas class="rd-strip"></canvas>
     <i class="rd-dim l"></i><i class="rd-dim r"></i>
@@ -552,6 +573,7 @@
     <button class="rd-tool" data-a="cut" title="Cortar un tramo (C) · entre marcadores si los hay" aria-label="Cortar tramo"><svg><use href="#i-scissors"/></svg></button>
     <button class="rd-tool" data-a="zoom" title="Añadir tramo de zoom suave (Z)" aria-label="Añadir zoom suave"><svg><use href="#i-zoom"/></svg></button>
     <button class="rd-tool" data-a="speed" title="Acelerar 4× las pausas sin actividad" aria-label="Acelerar pausas" hidden><svg><use href="#i-ff"/></svg></button>
+    <button class="rd-tool" data-a="style" title="Estilo: fondo, formato, cursor y cámara (E)" aria-label="Estilo del video" hidden><svg><use href="#i-sliders"/></svg></button>
     <span class="rd-time"></span>
     <span class="rd-sp"></span>
     <button class="rd-btn" data-a="discard">Descartar</button>
