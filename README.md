@@ -1,10 +1,11 @@
 <div align="center">
 
-<img src="icons/128.png" alt="Vista Móvil" width="84" height="84" />
+<img src="icons/128.png" alt="Vista Móvil" width="96" height="96" />
 
 # Vista Móvil
 
-**Simulador móvil multi-dispositivo y estudio de grabación 60 fps / 3D para navegadores Chromium.**
+**Simulador multi-dispositivo y estudio de grabación 60 fps para navegadores Chromium.**<br />
+Prueba tu web en 36 dispositivos a la vez y graba demos listas para publicar sin salir del navegador.
 
 [![CI](https://github.com/marcosotomac/vista-movil/actions/workflows/ci.yml/badge.svg)](https://github.com/marcosotomac/vista-movil/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/marcosotomac/vista-movil?color=007aff&label=release)](https://github.com/marcosotomac/vista-movil/releases)
@@ -12,121 +13,283 @@
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-5856d6)](scripts/verify.mjs)
 [![License: MIT](https://img.shields.io/badge/license-MIT-black)](LICENSE)
 
-*Sin bundler · Sin dependencias · 100 % local · WebGL2 + WebCodecs + Insertable Streams*
+[**Descargar**](https://github.com/marcosotomac/vista-movil/releases/latest) ·
+[Simulador](#-simulador) ·
+[Estudio de grabación](#-estudio-de-grabación) ·
+[QA y diseño](#-qa-y-diseño) ·
+[Atajos](#%EF%B8%8F-atajos-de-teclado) ·
+[Arquitectura](#-arquitectura)
+
+<br />
+
+<img src="docs/media/hero-multi-device.png" alt="Vista Móvil mostrando la misma página en un iPhone 18 Pro y un Pixel 9 lado a lado" width="100%" />
+
+<sub>Captura real: iPhone 18 Pro y Pixel 9 con la misma página, barras del navegador nativas de cada sistema.</sub>
 
 </div>
 
----
-
-## Capturas reales exportadas desde Vista Móvil
+<br />
 
 <table>
   <tr>
-    <td width="67%" align="center">
-      <img src="docs/media/studio-3d-screen-16x9-blur-hud.png" alt="Estudio 16:9 Solo pantalla con 3D WebGL2, blur vivo, teclado iOS y HUD de teclas" />
-      <br />
-      <sub><strong>16:9 · Solo pantalla · 3D WebGL2 + Auto-Zoom nativo + Fondo blur + Teclado iOS + HUD de teclas</strong></sub>
-    </td>
-    <td width="33%" align="center">
-      <img src="docs/media/studio-3d-zoom-9x16.png" alt="Estudio 9:16 Dispositivo con 3D WebGL2 dinámico, zoom nativo y degradado Océano" />
-      <br />
-      <sub><strong>9:16 · Dispositivo · 3D Dinámico + Zoom 1.5× + Océano</strong></sub>
-    </td>
+    <td align="center" width="25%"><h3>36</h3><sub>dispositivos: iPhone, Pixel, Galaxy, iPad, Surface y escritorio</sub></td>
+    <td align="center" width="25%"><h3>60.00 fps</h3><sub>compositor WebGL2 en un Worker, cadencia fija en monitores de 60 a 240 Hz</sub></td>
+    <td align="center" width="25%"><h3>0</h3><sub>dependencias, bundlers o servidores: todo corre en tu equipo</sub></td>
+    <td align="center" width="25%"><h3>MP4 · GIF · PNG</h3><sub>en 9:16, 1:1, 16:9 u original, editables antes de exportar</sub></td>
   </tr>
 </table>
 
 ---
 
-## Características principales
+## 📱 Simulador
 
-### Simulador móvil y entorno realista
-- **Catálogo completo:** iPhone (Dynamic Island, notch, botón Home e **iPhone Duo plegable** con posturas abierta, cerrada y semiabierta), Pixel, Galaxy, iPad y dimensiones personalizadas.
-- **Vista multi-dispositivo:** comparación en paralelo con escala compartida, rotación, modo presentación y **sincronización de interacciones** (toques, scroll y escritura en el mismo origen).
-- **Emulación nativa:** User-Agent y viewport táctil, teclados virtuales iOS y Android (claro/oscuro), **simulador de notificaciones Push** (iOS 18 / Android 15), geolocalización, idioma/zona horaria, tema claro/oscuro, accesibilidad visual (daltonismo/contraste) y modo preciso vía `chrome.debugger`.
-- **Paleta de comandos (`⌘K`):** cambia de dispositivo, aplica presets multi-panel o ejecuta cualquier acción sin soltar el teclado.
+Cada panel es un iframe con el viewport, el User-Agent y los eventos táctiles del dispositivo real. El marco, la isla dinámica, la barra de estado y la barra de direcciones de Safari o Chrome se dibujan alrededor del contenido sin tocar tu página.
 
-### Estudio de grabación (estilo Recordly / Screen Studio)
-- **Compositor GPU 60 fps en Web Worker (`rec-worker.js`):** perspectiva 3D WebGL2 con antialiasing SDF completo en esquinas y lados rectos, auto-zoom suave con resortes críticamente amortiguados proyectado a resolución nativa (`u_cam`), cadencia bloqueada en fase a **60.00 fps exactos** (monitores 60–240 Hz), fondos de estudio/imagen/blur vivo, burbuja de cámara arrastrable y HUD de teclas.
-- **Formatos listos para publicar:** `Original`, `9:16` (`1080×1920`), `1:1` (`1440×1440`) y `16:9` (`1920×1080`) en modo **Dispositivo**, **Solo pantalla** o **Todos**.
-- **Audio y pausa reales:** mezcla de pestaña + micrófono con limitador suave anti-saturación, pausa/reanudación con reloj virtual sincronizado, marcadores en vivo (`M`) y protección de narración por voz frente a la aceleración 4×.
-- **Editor post-grabación integrado:** remux MP4 instantáneo sin recodificar (`mp4.js`, preservando discontinuidades `tfdt`), cortes A/B e intermedios, aceleración **4×** de pausas sin actividad, **keyframes de zoom** interactivos, recodificación H.264 + AAC por WebCodecs (`render-worker.js`), exportación **GIF**, fotograma PNG y compartir / arrastrar directo.
+<table>
+  <tr>
+    <td width="62%"><img src="docs/media/iphone-duo-postures.png" alt="iPhone Duo plegable cerrado y abierto" /></td>
+    <td width="38%" valign="top">
+      <h4>iPhone Duo plegable</h4>
+      <p>Posturas cerrada, abierta y semiabierta con bisagra visible. Cambia con <kbd>D</kbd> y comprueba cómo responde tu layout al desplegarse.</p>
+      <h4>Combinaciones</h4>
+      <p>iPhone + Android, todos los tamaños de teléfono, teléfono + tablet, teléfono, tablet y escritorio, familia Apple y familia Android en un clic.</p>
+      <h4>Interacción sincronizada</h4>
+      <p>Toques, scroll y escritura se replican en todos los paneles del mismo origen.</p>
+    </td>
+  </tr>
+</table>
 
-### QA, diseño y automatización
-- **Inspector estilo Figma Dev Mode:** medidas, distancias entre elementos, tipografía, colores y copia de CSS.
-- **Modo X-Ray (SPA-aware):** capas de layout, overflow horizontal, contraste/accesibilidad y jerarquía de encabezados con `MutationObserver`.
-- **Privacidad / Blur:** difuminado puntual o detección automática de correos, teléfonos, tarjetas y contraseñas (enmascaradas con `WeakSet`).
-- **Estudio de capturas y página completa:** capturas HD con fondo/sombra/formato, captura de scroll completo y **cortina Antes/Después** (en vivo y en Estudio).
-- **Tomas repetibles y lotes:** graba flujos táctiles multi-página, reprodúcelos en otro dispositivo/idioma, expórtalos a **Playwright `.spec.ts`** o JSON y genera lotes multi-versión con una sola autorización de captura.
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/media/ios-keyboard.png" alt="Teclado iOS en pantalla sobre un campo de búsqueda" width="300" /><br /><sub><b>Teclados iOS y Android</b><br />claro y oscuro, aparecen al enfocar un campo</sub></td>
+    <td width="50%" align="center"><img src="docs/media/push-notification.png" alt="Notificación push simulada de iOS" width="300" /><br /><sub><b>Notificaciones push</b><br />banners de iOS 18 y Android 15 para demos (<kbd>⇧</kbd><kbd>N</kbd>)</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/media/apple-family-preset.png" alt="Combinación familia Apple con iPhone SE, iPhone 18 Pro, iPhone Duo y iPad mini" width="100%" />
+  <br /><sub><b>Vista multi-dispositivo</b> · familia Apple con escala compartida; rota, presenta o captura todos a la vez</sub>
+</p>
+
+<details>
+<summary><b>Todo lo que emula el simulador</b></summary>
+
+<br />
+
+| Área | Qué incluye |
+|---|---|
+| Dispositivos | iPhone SE → 18 Pro Max, iPhone Air, iPhone Duo, Pixel 7 → 11 Pro XL, Galaxy S24/S25/S26, Galaxy Z Fold 5, Redmi, Moto G, iPad mini/Air/Pro, Galaxy Tab S9, Surface Pro, MacBooks, monitores y tamaño libre |
+| Identidad | User-Agent y Client Hints por dispositivo, pantalla táctil, `devicePixelRatio` |
+| Entorno | Geolocalización, idioma, zona horaria, tema claro/oscuro, nivel de batería, red |
+| Accesibilidad | Protanopia, deuteranopia, tritanopia, acromatopsia, visión borrosa y contraste reducido aplicados dentro del iframe |
+| Capas | Superposición de un diseño exportado (Figma o cualquier imagen) con opacidad y alineación |
+| Modo preciso | Emulación vía `chrome.debugger` cuando necesitas que el sitio vea un móvil de verdad |
+| Navegación | Barra de URL, historial, recientes, abrir en pestaña y recarga de todos los paneles (<kbd>⌘</kbd><kbd>R</kbd>) |
+
+</details>
 
 ---
 
-## Instalación
+## 🎬 Estudio de grabación
 
-### Desde GitHub Releases (más rápido)
-1. Descarga `vista-movil-v1.0.0.zip` desde [Releases](https://github.com/marcosotomac/vista-movil/releases) y descomprímelo.
-2. Abre `chrome://extensions` en Helium, Chrome, Brave o Arc.
-3. Activa **Modo desarrollador** y pulsa **Cargar descomprimida** eligiendo la carpeta extraída.
+Graba el dispositivo, solo la pantalla o todos los paneles. El video sale compuesto con fondo, sombra, zoom automático y perspectiva 3D, sin pasar por un editor externo.
 
-### Desde el código fuente
+<table>
+  <tr>
+    <td width="67%" align="center">
+      <img src="docs/media/studio-3d-screen-16x9-blur-hud.png" alt="Exportación 16:9 con perspectiva 3D, fondo desenfocado, teclado iOS y teclas en pantalla" />
+      <br /><sub><b>16:9 · Solo pantalla</b> · 3D, auto-zoom, fondo desenfocado y teclas en pantalla</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/media/studio-3d-zoom-9x16.png" alt="Exportación 9:16 del dispositivo con 3D dinámico y zoom" />
+      <br /><sub><b>9:16 · Dispositivo</b> · 3D dinámico, zoom 1.5× y fondo Océano</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="36%" valign="top" align="center"><img src="docs/media/recording-setup.png" alt="Panel de grabación con modo, formato, fondo, zoom, 3D, micrófono, cámara y teclas" /></td>
+    <td width="64%" valign="top">
+
+#### Antes de grabar
+- **Qué grabar:** dispositivo, solo pantalla o todos los paneles.
+- **Formato:** original, `9:16` (1080×1920), `1:1` (1440×1440) o `16:9` (1920×1080).
+- **Fondo:** presets Niebla, Arena, Salvia, Océano y Grafito, imagen propia o desenfoque en vivo.
+- **Cámara y micrófono:** burbuja de cámara arrastrable y mezcla de audio de la pestaña con tu voz y limitador suave.
+- **Teclas en pantalla:** muestra los atajos que pulsas durante la demo.
+
+#### Mientras grabas
+- Pausa y reanuda sin saltos en el audio.
+- Marca momentos con <kbd>M</kbd> para encontrarlos luego en el editor.
+- Anota con flechas, óvalos y trazos (<kbd>A</kbd>) o censura datos sensibles (<kbd>B</kbd>).
+
+</td>
+  </tr>
+</table>
+
+<img src="docs/media/editor-timeline.png" alt="Editor posterior a la grabación con línea de tiempo, cortes, zoom, aceleración y exportación" width="100%" />
+
+#### Después de grabar
+
+| Acción | Cómo |
+|---|---|
+| Recortar inicio y fin | Arrastra las asas amarillas de la línea de tiempo |
+| Cortar un tramo | <kbd>C</kbd> en el cabezal, <kbd>⌫</kbd> para quitarlo |
+| Acelerar pausas 4× | Detecta los tramos sin actividad y protege los que tienen voz |
+| Zoom manual | <kbd>Z</kbd> añade un keyframe de zoom que puedes mover y ajustar |
+| Exportar | **Guardar video** (MP4 H.264 + AAC), **GIF**, fotograma PNG, compartir o arrastrar el archivo fuera |
+
+Sin cambios, el MP4 se re-empaqueta al instante sin recodificar. Con cortes, aceleración o zoom, `render-worker.js` lo recodifica con WebCodecs.
+
+---
+
+## 🔍 QA y diseño
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/media/xray-ux-audit.png" alt="Rayos X de UX móvil con contraste WCAG, alcance del pulgar y áreas seguras" /><br /><sub><b>Rayos X de UX móvil</b> (<kbd>X</kbd>)<br />objetivos táctiles menores de 44 px, overflow horizontal, contraste WCAG AA, alcance del pulgar y áreas seguras</sub></td>
+    <td width="50%" align="center"><img src="docs/media/inspector.png" alt="Inspector con medidas, tipografía y color del elemento" /><br /><sub><b>Inspector estilo Dev Mode</b> (<kbd>I</kbd>)<br />medidas, distancias, tipografía, colores y copia de CSS con <kbd>C</kbd></sub></td>
+  </tr>
+</table>
+
+| | Herramienta | Para qué |
+|---|---|---|
+| 📸 | **Estudio de capturas** | Capturas HD con fondo, sombra y formato; página completa con scroll cosido; cortina antes/después |
+| 🙈 | **Privacidad** | Difumina elementos a mano o detecta correos, teléfonos, tarjetas y contraseñas |
+| 🔁 | **Tomas repetibles** | Graba un flujo táctil y reprodúcelo en otro dispositivo o idioma; exporta a Playwright `.spec.ts` o JSON |
+| 📦 | **Lotes** | Genera capturas o videos de varias combinaciones con una sola autorización de captura |
+| 🧾 | **Consola** | Errores y `console.*` de cada panel sin abrir DevTools |
+
+<p align="center">
+  <img src="docs/media/command-palette.png" alt="Paleta de comandos buscando la palabra graba" width="72%" />
+  <br /><sub><b>Paleta de comandos</b> (<kbd>⌘</kbd><kbd>K</kbd>): dispositivos, combinaciones, ajustes y acciones con búsqueda difusa</sub>
+</p>
+
+---
+
+## 🚀 Instalación
+
+**Desde Releases** (recomendado)
+
+1. Descarga `vista-movil-v1.0.0.zip` desde [Releases](https://github.com/marcosotomac/vista-movil/releases/latest) y descomprímelo.
+2. Abre `chrome://extensions` en Helium, Chrome, Brave, Edge o Arc.
+3. Activa **Modo desarrollador** → **Cargar descomprimida** → elige la carpeta.
+
+**Desde el código**
+
 ```bash
 git clone https://github.com/marcosotomac/vista-movil.git
 ```
-Carga la carpeta `vista-movil` en `chrome://extensions` → **Cargar descomprimida** y pulsa `Alt+Shift+M` (o el icono de la extensión) en cualquier pestaña.
+
+Carga la carpeta en `chrome://extensions` y abre cualquier pestaña en el simulador con <kbd>Alt</kbd><kbd>Shift</kbd><kbd>M</kbd> o el icono de la extensión.
+
+> Requiere un navegador Chromium reciente (WebCodecs, Insertable Streams y Element Capture).
 
 ---
 
-## Atajos de teclado
+## ⌨️ Atajos de teclado
 
-| Atajo | Acción |
-|---|---|
-| `⌘K` | Abrir paleta de comandos |
-| `Alt+Shift+M` | Abrir la pestaña actual en Vista Móvil |
-| `R` | Rotar dispositivo activo |
-| `V` | Abrir / detener grabación |
-| `M` | Añadir marcador durante la grabación |
-| `Shift+N` | Lanzar simulador de notificación Push |
-| `Espacio` / `⌫` | Reproducir o eliminar selección en el editor |
-| `Escape` | Cerrar modal / cancelar cuenta regresiva o modo activo |
+<table>
+  <tr><th colspan="2">Simulador</th><th colspan="2">Grabación y editor</th></tr>
+  <tr><td><kbd>⌘</kbd><kbd>K</kbd></td><td>Paleta de comandos</td><td><kbd>V</kbd></td><td>Grabar / detener</td></tr>
+  <tr><td><kbd>Alt</kbd><kbd>Shift</kbd><kbd>M</kbd></td><td>Abrir la pestaña actual</td><td><kbd>M</kbd></td><td>Marcador durante la grabación</td></tr>
+  <tr><td><kbd>N</kbd></td><td>Agregar dispositivo</td><td><kbd>Espacio</kbd></td><td>Reproducir / pausar en el editor</td></tr>
+  <tr><td><kbd>R</kbd></td><td>Rotar</td><td><kbd>C</kbd></td><td>Cortar en el cabezal</td></tr>
+  <tr><td><kbd>D</kbd></td><td>Abrir / cerrar plegable</td><td><kbd>Z</kbd></td><td>Añadir zoom</td></tr>
+  <tr><td><kbd>F</kbd></td><td>Mostrar / ocultar marco</td><td><kbd>⌫</kbd></td><td>Quitar corte o zoom seleccionado</td></tr>
+  <tr><td><kbd>S</kbd></td><td>Captura del dispositivo</td><td><kbd>Enter</kbd></td><td>Guardar video</td></tr>
+  <tr><td><kbd>P</kbd></td><td>Modo presentación</td><td><kbd>A</kbd></td><td>Dibujar sobre la pantalla</td></tr>
+  <tr><td><kbd>O</kbd></td><td>Capa de diseño</td><td><kbd>B</kbd></td><td>Privacidad / desenfoque</td></tr>
+  <tr><td><kbd>X</kbd></td><td>Rayos X</td><td><kbd>T</kbd></td><td>Tomas repetibles</td></tr>
+  <tr><td><kbd>I</kbd></td><td>Inspector</td><td><kbd>⌘</kbd><kbd>Z</kbd></td><td>Deshacer trazo o censura</td></tr>
+  <tr><td><kbd>⇧</kbd><kbd>N</kbd></td><td>Notificación push</td><td><kbd>Esc</kbd></td><td>Cerrar, cancelar o salir del modo activo</td></tr>
+</table>
 
 ---
 
-## Arquitectura
+## 🧩 Arquitectura
 
 ```mermaid
 flowchart LR
-  BG["background.js\n(MV3 SW · DNR · Debugger)"] --> SIM["simulator.js\n(Escenario · Grabación · Editor)"]
-  SIM <--> INJ["inject.js\n(Iframes · Touch · X-Ray · Inspector · Takes)"]
-  SIM --> REC["rec-worker.js\n(Compositor 60 fps · WebGL2 3D · Zoom)"]
-  REC --> MR["MediaRecorder\n(fMP4 H.264 + AAC)"]
-  MR --> MP4["mp4.js\n(Demux + Remux elst sin pérdida)"]
-  MP4 --> REND["render-worker.js\n(WebCodecs: Cortes · 4× · Zoom)"]
-  MP4 --> GIF["gif-worker.js\n(Exportación GIF)"]
+  BG["background.js<br/>Service worker · DNR · debugger"] --> SIM["simulator.js<br/>Escenario · grabación · editor"]
+  SIM <-->|postMessage| INJ["inject.js<br/>Iframes · táctil · Rayos X · inspector · tomas"]
+  SIM --> REC["rec-worker.js<br/>Compositor 60 fps · WebGL2 3D · zoom"]
+  REC --> MR["MediaRecorder<br/>fMP4 H.264 + AAC"]
+  MR --> MP4["mp4.js<br/>Remux sin recodificar"]
+  MP4 --> REND["render-worker.js<br/>WebCodecs: cortes · 4× · zoom"]
+  MP4 --> GIF["gif-worker.js<br/>Exportación GIF"]
 ```
 
-- **Núcleo:** `manifest.json`, `background.js`, `simulator.html`, `simulator.css`, `simulator.js`, `inject.js`, `devices.js`, `ui.js`.
-- **Grabación y video:** `rec-worker.js`, `recbg.js`, `keyhud.js`, `mp4.js`, `timeline.js`, `render-worker.js`, `gif-worker.js`.
-- **QA, estudio y automatización:** `takes.js`, `batch.js`, `shot-studio.js`, `overlay.js`, `annotate.js`, `push-sim.js`, `xray.js`, `palette.js`, `console-panel.js`.
+<details>
+<summary><b>Mapa de módulos</b></summary>
+
+<br />
+
+| Grupo | Archivos |
+|---|---|
+| Núcleo | `manifest.json` · `background.js` · `simulator.html` · `simulator.css` · `simulator.js` · `inject.js` · `devices.js` · `ui.js` |
+| Grabación y video | `rec-worker.js` · `recbg.js` · `keyhud.js` · `mp4.js` · `timeline.js` · `render-worker.js` · `gif-worker.js` |
+| QA, estudio y automatización | `takes.js` · `batch.js` · `shot-studio.js` · `overlay.js` · `annotate.js` · `push-sim.js` · `xray.js` · `palette.js` · `console-panel.js` |
+
+Las invariantes que no se deben romper (protocolo `{__vm:1, t}`, reloj de grabación, dts monótonos, límites de OOPIF) están en [AGENTS.md](AGENTS.md).
+
+</details>
+
+<details>
+<summary><b>Cómo funciona la grabación</b></summary>
+
+<br />
+
+1. `getDisplayMedia` captura la pestaña y Element Capture (`restrictTo`) la recorta al escenario.
+2. `MediaStreamTrackProcessor` entrega los fotogramas a `rec-worker.js`, que los compone en un `OffscreenCanvas` WebGL2: fondo, sombra, perspectiva 3D con antialiasing SDF y zoom con resortes críticamente amortiguados.
+3. Un `MediaStreamTrackGenerator` emite el resultado a 60 fps exactos, con la cadencia anclada en fase al reloj de grabación.
+4. `MediaRecorder` escribe fMP4; `mp4.js` lo re-empaqueta con `elst` y respeta las discontinuidades `tfdt` de las pausas.
+5. Si editas, `render-worker.js` decodifica y recodifica con WebCodecs aplicando cortes, aceleración y keyframes de zoom.
+
+</details>
+
+<details>
+<summary><b>Privacidad y permisos</b></summary>
+
+<br />
+
+Nada sale de tu equipo: no hay analítica, cuentas ni servidores. Las grabaciones viven en memoria hasta que las guardas y las imágenes de fondo en IndexedDB local.
+
+| Permiso | Motivo |
+|---|---|
+| `declarativeNetRequest` | Quitar `X-Frame-Options`/`frame-ancestors` y fijar el User-Agent solo en los iframes del simulador |
+| `scripting` | Inyectar `inject.js` en los paneles |
+| `debugger` | Modo preciso de emulación, solo cuando lo activas |
+| `storage` | Ajustes y dispositivos propios |
+| `contextMenus` | “Abrir en Vista Móvil” desde el menú contextual |
+
+Detalle completo en [SECURITY.md](SECURITY.md).
+
+</details>
 
 ---
 
-## Desarrollo y verificación
+## 🛠️ Desarrollo
 
 ```bash
-# Validar sintaxis de los 21 módulos JS, manifest.json, higiene y pruebas unitarias
-node scripts/verify.mjs
-
-# Generar paquete .zip limpio listo para distribución (solo archivos de runtime)
-node scripts/package.mjs
+node scripts/verify.mjs    # sintaxis de los 21 módulos, manifest, higiene y pruebas unitarias
+node scripts/package.mjs   # zip limpio con solo los archivos de runtime
 ```
 
-Documentación adicional:
-- [AGENTS.md](AGENTS.md) — mapa técnico e invariantes críticas para agentes de código y contribuidores.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — flujo de desarrollo local y convenciones.
-- [SECURITY.md](SECURITY.md) — privacidad 100 % local y justificación de permisos MV3.
-- [CHANGELOG.md](CHANGELOG.md) — historial de versiones.
+Tras editar, recarga la extensión desde la paleta (**Recargar extensión Vista Móvil**). Cada push pasa por [CI](.github/workflows/ci.yml) y cada tag `v*` publica un release con el zip.
+
+| Documento | Contenido |
+|---|---|
+| [AGENTS.md](AGENTS.md) | Mapa técnico e invariantes para agentes de código y contribuidores |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Flujo de desarrollo y convenciones de commits |
+| [SECURITY.md](SECURITY.md) | Modelo de privacidad y reporte de vulnerabilidades |
+| [CHANGELOG.md](CHANGELOG.md) | Historial de versiones |
 
 ---
 
-## Licencia
+<div align="center">
 
 Distribuido bajo licencia [MIT](LICENSE).
+
+</div>
