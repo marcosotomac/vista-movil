@@ -203,6 +203,16 @@ export function writeMp4(parsed, start = 0, end = Infinity) {
     const picked = s.slice(i, j).map((x) => ({ ...x }));
     if (!picked.length) continue;
     if (t.handler === 'vide') {
+      // MediaRecorder sella cada frame al recibirlo (±2 ms de vaivén). Se alinean a la rejilla de 1/60 s
+      // desde el primero: los reproductores y ffmpeg leen 60 fps estables y no una cadencia de 90000 fps.
+      const g = t.timescale / 60, d0 = picked[0].dts;
+      for (let k = 1; k < picked.length; k++) {
+        const dts = picked[k].dts, prev = picked[k - 1].dts;
+        let nd = Math.round(d0 + Math.round((dts - d0) / g) * g);
+        if (nd <= prev) nd = Math.round(prev + g);
+        // dos frames que llegaron juntos se reparten en slots seguidos, con como mucho 33 ms de corrimiento
+        picked[k].dts = Math.abs(nd - dts) <= g * 2 ? nd : Math.max(prev + 1, dts);
+      }
       // en video VFR o con saltos de tfdt, cada fotograma permanece visible hasta el siguiente dts
       for (let k = 0; k < picked.length - 1; k++) {
         const delta = picked[k + 1].dts - picked[k].dts;
