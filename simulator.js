@@ -999,8 +999,19 @@ function recTarget(spec) {
   return spec.kind === 'all' ? panesEl : spec.pane.sizer;
 }
 
+// Un solo inicio a la vez: mientras el selector de captura está abierto, otro clic o la V no abren otro
+let recStarting = false;
 async function startRecording(spec) {
-  if (rec) return;
+  if (rec || recStarting) return;
+  recStarting = true;
+  try { await beginRecording(spec); }
+  catch (err) {
+    cleanupRecording();
+    toast('No se pudo grabar: ' + (err?.message || err));
+  } finally { recStarting = false; }
+}
+
+async function beginRecording(spec) {
   const o = spec.opts || recOpts();
   closePopovers();
   // Solo pantalla: el marco se oculta antes de iniciar la captura (como una grabación de iOS).
@@ -1039,6 +1050,14 @@ async function startRecording(spec) {
   }
   const target = recTarget(spec);
   const [track] = stream.getVideoTracks();
+  // si el usuario dejó de compartir mientras se pedía micrófono o cámara, no se sigue
+  if (track.readyState === 'ended') {
+    unbare();
+    stream.getTracks().forEach((t) => t.stop());
+    media?.getTracks().forEach((t) => t.stop());
+    toast('Grabación cancelada');
+    return;
+  }
   track.contentHint = 'motion';
   const fmt = canCompose ? FORMATS[o.format] : null;
   rec = {
@@ -1051,7 +1070,12 @@ async function startRecording(spec) {
   const recBg = S.bg || getComputedStyle(document.body).backgroundColor;
   target.style.setProperty('--rec-bg', recBg);
   target.classList.add('rec-target');
-  if (bare) target.classList.add('rec-tight');
+  // Solo pantalla con compositor: se captura con margen (como el dispositivo) y el worker recorta
+  // la pantalla. Una captura ajustada al borde hace que Chromium cambie el DPR de la pestaña
+  // (2 → 2.0000000298) y los iframes de otro origen se maquetan más anchos (402 → 503 px).
+  const cropScreen = bare && canCompose;
+  if (bare && !cropScreen) target.classList.add('rec-tight');
+  rec.view = cropScreen ? bare.screen : target;
   if (spec.kind === 'all') document.body.classList.add('rec-all');
   track.addEventListener('ended', stopRecording);
 
@@ -1078,8 +1102,11 @@ async function startRecording(spec) {
     rec.gen = gen;
     placeRecUi(true);
     worker.onmessage = (e) => { if (e.data.type === 'size' && rec) { rec.size = [e.data.W, e.data.H]; placeRecUi(); } };
+    const tr = target.getBoundingClientRect(), vr = rec.view.getBoundingClientRect();
+    const crop = rec.view === target ? null
+      : { x: (vr.left - tr.left) / tr.width, y: (vr.top - tr.top) / tr.height, w: vr.width / tr.width, h: vr.height / tr.height };
     worker.postMessage({
-      type: 'init', src: proc.readable, out: gen.writable, cam: camReadable,
+      type: 'init', src: proc.readable, crop, out: gen.writable, cam: camReadable,
       W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, margin: rec.margin,
       round: fmt && spec.kind === 'screen' ? 0.085 : 0, bubble: rec.bubble,
     }, [proc.readable, gen.writable, ...(camReadable ? [camReadable] : [])]);
@@ -1090,7 +1117,7 @@ async function startRecording(spec) {
   updateRecUi();
 
   const go = await countdown(target);
-  if (!rec || !go) { cleanupRecording(); toast('Grabación cancelada'); return; }
+  if (!rec || !go || rec.stopRequested || track.readyState === 'ended') { cleanupRecording(); toast('Grabación cancelada'); return; }
 
   // con lienzo de tamaño fijo, avc1 (el más compatible); sin compositor, avc3 tolera cambios de tamaño
   const types = canCompose
@@ -1128,17 +1155,26 @@ function mixAudio(tab, mic) {
 function feedFocus(p, x, y, down) {
   const was = !!p.ptrDown;
   p.ptrDown = down;
-  if (!rec?.worker) return;
+  // solo el dispositivo que se graba mueve la cámara (en «Todos», cualquiera)
+  if (!rec?.worker || (rec.spec.kind !== 'all' && p !== rec.spec.pane)) return;
   const phase = down && !was ? 'down' : down ? 'move' : was ? 'up' : null;
   if (!phase) return;
-  const r = p.screen.getBoundingClientRect();
-  const t = rec.target.getBoundingClientRect();
-  rec.worker.postMessage({ type: 'focus', phase, x: (r.left + x * p.scale - t.left) / t.width, y: (r.top + y * p.scale - t.top) / t.height });
+  // geometría medida una vez por gesto: nada de lecturas de layout en cada pointermove
+  if (phase === 'down' || !p.focusGeo) {
+    const r = p.screen.getBoundingClientRect();
+    const t = rec.view.getBoundingClientRect();
+    p.focusGeo = { x0: (r.left - t.left) / t.width, y0: (r.top - t.top) / t.height, kx: p.scale / t.width, ky: p.scale / t.height };
+  }
+  const g = p.focusGeo;
+  if (phase === 'up') p.focusGeo = null;
+  const nx = g.x0 + x * g.kx, ny = g.y0 + y * g.ky;
+  if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return;
+  rec.worker.postMessage({ type: 'focus', phase, x: nx, y: ny });
 }
 
 /* Guía del lienzo y burbuja de cámara: lo que se ve aquí es exactamente lo que sale en el video */
 function recCanvasBox() {
-  const t = rec.target.getBoundingClientRect();
+  const t = rec.view.getBoundingClientRect();
   if (!rec.fmt) {
     const [W, H] = rec.size || [Math.round(t.width * devicePixelRatio) & ~1, Math.round(t.height * devicePixelRatio) & ~1];
     return { left: t.left, top: t.top, width: t.width, height: t.height, W, H };
@@ -1172,6 +1208,7 @@ function placeRecUi(first = false) {
     rec.bubble.y = (vb - m - D / 2 - b.top) / b.height;
   }
   placeBubble();
+  syncBubble(); // el ajuste a los bordes también llega al video
 }
 
 function clampBubble() {
@@ -1193,12 +1230,12 @@ function placeBubble() {
   el.hidden = false;
 }
 
-function syncBubble() {
+// La burbuja del video sigue a la de la vista previa; se guarda solo al soltar (no en cada frame)
+function syncBubble(persist = false) {
   if (!rec?.worker) return;
   const { x, y, d, on } = rec.bubble;
   rec.worker.postMessage({ type: 'bubble', bubble: { x, y, d, on } });
-  S.recBubble = { x, y, d };
-  save();
+  if (persist) { S.recBubble = { x, y, d }; save(); }
 }
 
 function initBubble() {
@@ -1212,12 +1249,13 @@ function initBubble() {
     const ox = e.clientX - (b.left + rec.bubble.x * b.width), oy = e.clientY - (b.top + rec.bubble.y * b.height);
     let raf = 0;
     el.onpointermove = (ev) => {
+      if (!rec) return;
       rec.bubble.x = (ev.clientX - ox - b.left) / b.width;
       rec.bubble.y = (ev.clientY - oy - b.top) / b.height;
       placeBubble();
       if (!raf) raf = requestAnimationFrame(() => { raf = 0; syncBubble(); });
     };
-    el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; el.classList.remove('drag'); syncBubble(); };
+    el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; cancelAnimationFrame(raf); raf = 0; el.classList.remove('drag'); syncBubble(true); };
   });
   el.addEventListener('wheel', (e) => {
     if (!rec?.box) return;
@@ -1225,6 +1263,8 @@ function initBubble() {
     rec.bubble.d = Math.min(0.45, Math.max(0.12, rec.bubble.d * Math.exp(-e.deltaY * 0.0025)));
     placeBubble();
     syncBubble();
+    clearTimeout(ed.wheelT);
+    ed.wheelT = setTimeout(() => syncBubble(true), 300);
   }, { passive: false });
 }
 
@@ -1253,7 +1293,7 @@ function countdown(target) {
       resolve(ok);
     };
     const tick = () => {
-      if (!rec) return done(false);
+      if (!rec || rec.stopRequested) return done(false);
       if (n === 0) return done(true);
       num.textContent = n--;
       num.style.animation = 'none';
@@ -1269,7 +1309,8 @@ function countdown(target) {
 
 function stopRecording() {
   if (!rec) return;
-  if (!rec.mr) { rec.cancelCountdown?.(); return; }
+  // antes de que empiece a grabar (preparación o cuenta regresiva) detener equivale a cancelar
+  if (!rec.mr) { rec.stopRequested = true; rec.cancelCountdown?.(); return; }
   if (rec.mr.state !== 'inactive') rec.mr.stop();
 }
 
@@ -1347,12 +1388,17 @@ const fmtT = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0'
 function openEditor({ parsed, full, name }) {
   const card = $('#recdone');
   const v = $('video', card);
+  stopGif();
+  ed.pendingSeek = null;
   if (ed.url) URL.revokeObjectURL(ed.url);
   const dur = durationOf(parsed);
   const url = URL.createObjectURL(full);
   Object.assign(ed, { open: true, saved: false, parsed, full, name, dur, url, a: 0, b: 1, token: (ed.token || 0) + 1, gifBusy: false });
   const t = videoTrackOf(parsed);
   card.style.setProperty('--ar', `${t.width} / ${t.height}`);
+  card.style.setProperty('--arn', (t.width / t.height).toFixed(4));
+  // las bandas de la vista previa toman el fondo del propio video: se ve continuo, sin barras negras
+  card.style.setProperty('--vbg', S.bg || getComputedStyle(document.body).backgroundColor);
   v.src = url;
   v.currentTime = 0;
   v.play().catch(() => {});
@@ -1362,6 +1408,7 @@ function openEditor({ parsed, full, name }) {
   $('[data-a="save"]', card).textContent = 'Guardar video';
   card.classList.remove('out');
   card.hidden = false;
+  $('[data-a="save"]', card).focus({ preventScroll: true });
   setRange();
   requestAnimationFrame(() => thumbs(ed.token));
   edLoop();
@@ -1373,6 +1420,8 @@ function closeEditor() {
   ed.open = false;
   ed.token++;
   cancelAnimationFrame(ed.raf);
+  stopGif();
+  if (card.contains(document.activeElement)) $('#recbtn').focus({ preventScroll: true });
   card.classList.add('out');
   card.addEventListener('animationend', () => {
     if (ed.open) return;
@@ -1428,13 +1477,13 @@ function edLoop() {
   const head = $('.rd-head', card);
   const trim = $('.rd-trim', card);
   const play = $('.rd-play use', card);
-  let w = trim.clientWidth;
+  // ancho de la tira medido fuera del bucle: el rAF solo escribe, nunca fuerza layout
+  if (!ed.ro) { ed.trimW = trim.clientWidth; ed.ro = new ResizeObserver(([e]) => { ed.trimW = e.contentRect.width; }); ed.ro.observe(trim); }
   let wasPaused = null;
   const tick = () => {
     if (!ed.open) return;
     if (!v.paused && !ed.scrub && v.currentTime >= ed.b * ed.dur - 0.02) v.currentTime = ed.a * ed.dur;
-    w = trim.clientWidth || w;
-    head.style.transform = `translate3d(${(v.currentTime / ed.dur) * w}px, 0, 0)`;
+    head.style.transform = `translate3d(${(v.currentTime / ed.dur) * ed.trimW}px, 0, 0)`;
     if (wasPaused !== v.paused) { wasPaused = v.paused; play.setAttribute('href', v.paused ? '#i-play' : '#i-pause'); }
     ed.raf = requestAnimationFrame(tick);
   };
@@ -1472,33 +1521,48 @@ function saveVideo() {
   setTimeout(() => { if (ed.open) $('[data-a="save"]', card).textContent = 'Guardar video'; }, 1600);
 }
 
+function stopGif() {
+  ed.gifWorker?.terminate();
+  ed.gifWorker = null;
+  ed.gifBusy = false;
+}
+
 async function exportGif(btn) {
   if (ed.gifBusy) return;
+  ed.gifBusy = true; // antes de cualquier await: un doble clic no lanza dos exportaciones
+  const token = ed.token;
+  const name = ed.name ? ed.name.replace(/\.mp4$/, '.gif') : fileName('video', 'gif');
   const t = videoTrackOf(ed.parsed);
   const config = decoderConfig(t);
   if (!config || !window.VideoDecoder || !(await VideoDecoder.isConfigSupported(config).catch(() => ({}))).supported) {
+    ed.gifBusy = false;
     toast('Este navegador no puede generar GIF');
     return;
   }
+  if (token !== ed.token) { ed.gifBusy = false; return; }
   const k = Math.min(1, 720 / Math.max(t.width, t.height));
   const outW = Math.max(2, Math.round((t.width * k) / 2) * 2);
   const outH = Math.max(2, Math.round((t.height * k) / 2) * 2);
   const a = ed.a * ed.dur, b = ed.b * ed.dur;
   const samples = videoSamples(ed.parsed, a, b);
-  const token = ed.token;
-  ed.gifBusy = true;
   btn.disabled = true;
   btn.textContent = 'GIF 0 %';
   const w = new Worker('gif-worker.js');
+  ed.gifWorker = w;
+  const finish = (err, blob) => {
+    if (ed.gifWorker !== w) return; // se canceló (editor cerrado o nueva grabación)
+    stopGif();
+    btn.disabled = false;
+    btn.textContent = 'GIF';
+    if (err) { toast('No se pudo crear el GIF: ' + err); return; }
+    download(blob, name);
+    toast(`GIF guardado · ${(blob.size / 1048576).toFixed(1)} MB`);
+  };
+  w.onerror = (e) => { e.preventDefault(); finish(e.message || 'error interno'); };
   w.onmessage = (e) => {
     const m = e.data;
-    if (m.progress != null) { if (token === ed.token) btn.textContent = `GIF ${Math.round(m.progress * 100)} %`; return; }
-    w.terminate();
-    ed.gifBusy = false;
-    if (token === ed.token) { btn.disabled = false; btn.textContent = 'GIF'; }
-    if (m.error) { toast('No se pudo crear el GIF: ' + m.error); return; }
-    download(m.done, ed.name ? ed.name.replace(/\.mp4$/, '.gif') : fileName('video', 'gif'));
-    toast(`GIF guardado · ${(m.done.size / 1048576).toFixed(1)} MB`);
+    if (m.progress != null) { if (ed.gifWorker === w) btn.textContent = `GIF ${Math.round(m.progress * 100)} %`; return; }
+    finish(m.error, m.done);
   };
   w.postMessage({ config, samples, start: a, end: b, outW, outH, fps: 20 }, samples.map((s) => s.data));
 }
@@ -1535,6 +1599,8 @@ function initEditor() {
       ed.scrub = false;
       card.classList.remove('trimming');
       if (mode !== 'seek') { ed.saved = false; $('[data-a="discard"]', card).textContent = 'Descartar'; }
+      ed.pendingSeek = null; // que un seek en vuelo no devuelva el cabezal al final tras recortar
+      v.onseeked = null;
       if (mode === 'b') v.currentTime = ed.a * ed.dur;
       if (resume || mode !== 'seek') v.play().catch(() => {});
     };
@@ -1550,7 +1616,9 @@ function initEditor() {
       if (ed.saved || b.classList.contains('danger')) { closeEditor(); return; }
       b.classList.add('danger');
       b.textContent = '¿Descartar?';
-      setTimeout(() => { if (ed.open && !ed.saved) { b.classList.remove('danger'); b.textContent = 'Descartar'; } }, 2600);
+      clearTimeout(ed.confirmT);
+      const token = ed.token;
+      ed.confirmT = setTimeout(() => { if (ed.open && !ed.saved && token === ed.token) { b.classList.remove('danger'); b.textContent = 'Descartar'; } }, 2600);
     }
   });
 }
@@ -1817,11 +1885,14 @@ addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); urlInput.focus(); return; }
   if ((mod && e.key.toLowerCase() === 'r') || e.key === 'F5') { e.preventDefault(); reloadAll(); return; }
   const typing = e.target.closest('input, select, textarea');
+  const onButton = e.target.closest('button');
   if (ed.open && !mod && !typing && !rec) {
-    if (e.key === ' ') { e.preventDefault(); togglePlay(); return; }
-    if (e.key === 'Enter') { e.preventDefault(); saveVideo(); return; }
+    // sobre un botón enfocado, Espacio y Enter lo activan a él (comportamiento nativo)
+    if (e.key === ' ' && !onButton) { e.preventDefault(); togglePlay(); return; }
+    if (e.key === 'Enter' && !onButton) { e.preventDefault(); saveVideo(); return; }
+    if (e.key === 'Escape' && $('#menu').hidden && $('#settings').hidden && $('#recsetup').hidden) { e.preventDefault(); $('#recdone [data-a="discard"]').click(); return; }
   }
-  if (e.key === 'Enter' && !$('#recsetup').hidden && !typing) { e.preventDefault(); $('#recgo').click(); return; }
+  if (e.key === 'Enter' && !$('#recsetup').hidden && !typing && !onButton) { e.preventDefault(); $('#recgo').click(); return; }
   if (e.key === 'Escape') {
     if (rec && !rec.mr) { stopRecording(); return; }
     if (!$('#menu').hidden || !$('#settings').hidden) closePopovers();

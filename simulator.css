@@ -155,9 +155,10 @@ body.rec-all .pane-bar { visibility: hidden; }
 
 /* ---------- editor tras grabar: vista previa, recorte, GIF ---------- */
 #recdone {
-  --a: 0; --b: 1; --ar: 9 / 16;
-  position: fixed; left: 50%; bottom: 20px; z-index: 25;
-  width: min(640px, calc(100vw - 32px)); margin-left: calc(min(640px, calc(100vw - 32px)) / -2);
+  --a: 0; --b: 1; --ar: 9 / 16; --arn: .5625; --vbg: #0c0c0d; --ph: min(44vh, 380px);
+  position: fixed; left: 0; right: 0; bottom: 20px; z-index: 25; margin: 0 auto;
+  /* el ancho sigue al formato: vertical compacto, horizontal amplio */
+  width: clamp(min(480px, 100vw - 32px), calc(var(--ph) * var(--arn) + 24px), min(760px, 100vw - 32px)); box-sizing: border-box;
   padding: 12px; border-radius: 16px;
   background: var(--pop); box-shadow: var(--shadow-pop);
   animation: ed-in .5s var(--spring);
@@ -165,7 +166,7 @@ body.rec-all .pane-bar { visibility: hidden; }
 #recdone.out { animation: ed-out .26s ease-in forwards; pointer-events: none; }
 @keyframes ed-in { from { opacity: 0; transform: translateY(28px) scale(.97); } }
 @keyframes ed-out { to { opacity: 0; transform: translateY(20px) scale(.98); } }
-.rd-preview { position: relative; height: min(44vh, 380px); border-radius: 10px; background: #0c0c0d; overflow: hidden; }
+.rd-preview { position: relative; height: var(--ph); border-radius: 10px; background: var(--vbg); overflow: hidden; box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .08); }
 .rd-preview video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .rd-trim { position: relative; height: 48px; margin: 12px 4px 0; touch-action: none; }
 .rd-strip { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; background: var(--field); }
@@ -214,7 +215,8 @@ body.rec-all .pane-bar { visibility: hidden; }
 #recframe {
   position: fixed; z-index: 20; pointer-events: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .95), 0 0 0 2.5px rgba(0, 0, 0, .18);
+  /* borde hacia adentro: el clip-path que lo mantiene dentro del escenario recortaría una sombra exterior */
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .95), inset 0 0 0 2.5px rgba(0, 0, 0, .2);
   animation: fade-in .3s var(--ease);
 }
 #recframe span {
@@ -646,4 +648,6 @@ kbd { display: inline-block; min-width: 28px; margin-right: 6px; padding: 1px 5p
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+  /* con 1 ms la cuenta regresiva quedaría en su estado final (invisible) y el punto parpadearía como estrobo */
+  #countdown span, .rec-pill .dot { animation: none !important; }
 }
