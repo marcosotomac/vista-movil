@@ -1,0 +1,208 @@
+// Capa de diseño: una imagen (export de Figma, Sketch…) encima de la pantalla para comparar
+// píxel a píxel. Se ajusta al ancho, sigue el scroll de la página y tiene modo diferencia.
+// Se guarda por dispositivo en IndexedDB (las imágenes pueden pesar varios MB).
+import { $, el, openPopover, toast } from './ui.js';
+
+const DB = 'vm-overlays';
+let dbp = null;
+const db = () => (dbp ||= new Promise((res, rej) => {
+  const r = indexedDB.open(DB, 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('o');
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+}));
+const idb = async (mode, fn) => {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const tx = d.transaction('o', mode);
+    const q = fn(tx.objectStore('o'));
+    tx.oncomplete = () => res(q?.result);
+    tx.onerror = () => rej(tx.error);
+  });
+};
+
+let ctx = null;  // { panes, frameOf(p), modeFull() }
+let current = null; // dispositivo con el popover abierto
+
+const DEFAULT = { opacity: 0.5, blend: 'normal', follow: true, align: 'page', visible: true };
+
+export function initOverlay(c) {
+  ctx = c;
+  const box = $('#overlay');
+  const file = $('input[type="file"]', box);
+  for (const b of box.querySelectorAll('[data-a="pick"]')) b.addEventListener('click', () => file.click());
+  file.addEventListener('change', () => { if (file.files[0] && current) setImage(current, file.files[0]); file.value = ''; });
+  $('[data-a="remove"]', box).addEventListener('click', () => { if (current) { removeOverlay(current); renderPanel(); } });
+  $('[data-a="toggle"]', box).addEventListener('click', () => { if (current) toggleOverlay(current); });
+  box.addEventListener('input', (e) => {
+    if (!current?.ovl || e.target.dataset.o !== 'opacity') return;
+    current.ovl.opacity = +e.target.value / 100;
+    apply(current);
+    $('output', box).textContent = `${e.target.value} %`;
+  });
+  box.addEventListener('change', (e) => { if (current?.ovl && e.target.dataset.o) persist(current); });
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg button');
+    if (!b || !current?.ovl) return;
+    current.ovl[b.parentElement.dataset.o] = b.dataset.v;
+    apply(current);
+    renderPanel();
+    persist(current);
+  });
+  const follow = $('[data-o="follow"]', box);
+  follow.addEventListener('change', () => { if (!current?.ovl) return; current.ovl.follow = follow.checked; apply(current); trackScroll(current); persist(current); });
+  initDrop();
+}
+
+export function attachOverlay(p, node, index) {
+  p.ovlBtn = $('.ovl', node);
+  p.ovlLayer = el('div', { className: 'ovl-layer' }, el('img', { alt: '', draggable: false }));
+  p.ovlLayer.hidden = true;
+  p.screen.append(p.ovlLayer);
+  p.ovlScroll = { x: 0, y: 0 };
+  p.ovlBtn.addEventListener('click', () => { current = p; renderPanel(); openPopover($('#overlay'), p.ovlBtn); });
+  // recupera la capa guardada para este dispositivo
+  p.ovlKey = 'pane-' + index;
+  idb('readonly', (s) => s.get(p.ovlKey)).then((saved) => {
+    if (saved?.blob) show(p, saved.blob, { ...DEFAULT, ...saved });
+  }).catch(() => {});
+}
+
+export function overlayScroll(p, m) {
+  p.ovlScroll = { x: m.x, y: m.y };
+  if (p.ovl?.follow) place(p);
+}
+
+// Tras recargar el iframe, la página vuelve a reportar su scroll si hay capa
+export function overlayFrameReady(p) { trackScroll(p); }
+
+export function toggleOverlay(p) {
+  if (!p?.ovl) return false;
+  p.ovl.visible = !p.ovl.visible;
+  apply(p);
+  if (current === p) renderPanel();
+  persist(p);
+  return true;
+}
+
+export function removeOverlay(p) {
+  if (!p.ovl) return;
+  URL.revokeObjectURL(p.ovl.url);
+  p.ovl = null;
+  p.ovlLayer.hidden = true;
+  $('img', p.ovlLayer).removeAttribute('src');
+  p.ovlBtn.classList.remove('has');
+  trackScroll(p);
+  idb('readwrite', (s) => s.delete(p.ovlKey)).catch(() => {});
+}
+
+async function setImage(p, blob) {
+  if (!/^image\//.test(blob.type)) { toast('Elige una imagen (PNG, JPG, WebP o SVG)'); return; }
+  const opts = p.ovl ? { ...p.ovl } : { ...DEFAULT, align: ctx.modeFull() ? 'screen' : 'page' };
+  await show(p, blob, opts);
+  persist(p);
+  if (current === p) renderPanel();
+}
+
+async function show(p, blob, opts) {
+  if (p.ovl) URL.revokeObjectURL(p.ovl.url);
+  const url = URL.createObjectURL(blob);
+  const img = $('img', p.ovlLayer);
+  img.src = url;
+  try { await img.decode(); } catch { toast('No se pudo abrir la imagen'); URL.revokeObjectURL(url); return; }
+  p.ovl = { ...opts, blob, url, name: blob.name || 'Diseño', w: img.naturalWidth, h: img.naturalHeight };
+  p.ovlBtn.classList.add('has');
+  apply(p);
+  trackScroll(p);
+}
+
+function persist(p) {
+  if (!p.ovl) return;
+  const { blob, opacity, blend, follow, align, visible, name } = p.ovl;
+  idb('readwrite', (s) => s.put({ blob, opacity, blend, follow, align, visible, name }, p.ovlKey)).catch(() => {});
+}
+
+function trackScroll(p) {
+  try { ctx.frameOf(p)?.postMessage({ __vm: 1, t: 'sy', on: !!(p.ovl && p.ovl.follow) }, '*'); } catch {}
+}
+
+// Geometría: la imagen ocupa el ancho de la pantalla o de la página (según la alineación)
+function apply(p) {
+  const o = p.ovl;
+  const layer = p.ovlLayer;
+  layer.hidden = !o || !o.visible;
+  if (!o) return;
+  layer.style.opacity = o.blend === 'difference' ? 1 : o.opacity;
+  layer.style.mixBlendMode = o.blend;
+  // Página: sobre el contenido, bajo las barras del sistema/navegador. Pantalla: sobre todo salvo la isla
+  layer.style.zIndex = o.align === 'page' ? 2 : 7;
+  place(p);
+}
+
+function place(p) {
+  const o = p.ovl, L = p.L;
+  if (!o || !L) return;
+  const page = o.align === 'page';
+  const left = page ? L.left : 0, top = page ? L.top : 0;
+  const w = page ? L.vw : L.sw;
+  const h = page ? L.vh : L.sh;
+  const k = w / o.w;
+  const dy = o.follow ? p.ovlScroll.y : 0;
+  const dx = o.follow ? p.ovlScroll.x : 0;
+  const layer = p.ovlLayer;
+  Object.assign(layer.style, { left: left + 'px', top: top + 'px', width: w + 'px', height: h + 'px' });
+  const img = $('img', layer);
+  img.style.width = `${o.w * k}px`;
+  img.style.transform = `translate3d(${-dx}px, ${-dy}px, 0)`;
+}
+
+// Al cambiar de dispositivo o rotar, la capa se recoloca
+export function overlayRelayout(p) { if (p.ovl) place(p); }
+
+function renderPanel() {
+  const box = $('#overlay');
+  const p = current;
+  const o = p?.ovl;
+  box.classList.toggle('empty', !o);
+  if (!o) return;
+  $('.ov-name', box).textContent = o.name;
+  $('.ov-size', box).textContent = `${o.w} × ${o.h}`;
+  $('img', box).src = o.url;
+  const r = $('[data-o="opacity"]', box);
+  r.value = Math.round(o.opacity * 100);
+  r.disabled = o.blend === 'difference';
+  $('output', box).textContent = o.blend === 'difference' ? '—' : `${r.value} %`;
+  for (const seg of box.querySelectorAll('.seg[data-o]')) for (const b of seg.children) b.classList.toggle('on', b.dataset.v === String(o[seg.dataset.o]));
+  $('[data-o="follow"]', box).checked = o.follow;
+  $('[data-a="toggle"]', box).textContent = o.visible ? 'Ocultar' : 'Mostrar';
+}
+
+// Soltar una imagen sobre cualquier dispositivo. Los iframes se tragan los eventos de arrastre,
+// así que mientras se arrastra un archivo se muestra una zona de destino encima de cada pantalla.
+function initDrop() {
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  const end = () => { depth = 0; document.body.classList.remove('dropping'); for (const p of ctx.panes()) p.screen.classList.remove('drop-over'); };
+  addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    depth++;
+    if (depth === 1) {
+      document.body.classList.add('dropping');
+      for (const p of ctx.panes()) if (!p.dropZone) {
+        p.dropZone = el('div', { className: 'drop-zone' }, el('span', { textContent: 'Soltar diseño aquí' }));
+        p.screen.append(p.dropZone);
+        p.dropZone.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; p.screen.classList.add('drop-over'); });
+        p.dropZone.addEventListener('dragleave', () => p.screen.classList.remove('drop-over'));
+        p.dropZone.addEventListener('drop', (ev) => {
+          ev.preventDefault();
+          const f = [...ev.dataTransfer.files].find((x) => x.type.startsWith('image/'));
+          end();
+          if (f) setImage(p, f); else toast('Solo imágenes');
+        });
+      }
+    }
+  });
+  addEventListener('dragleave', (e) => { if (hasFiles(e) && --depth <= 0) end(); });
+  addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  addEventListener('drop', (e) => { if (hasFiles(e)) { e.preventDefault(); end(); } });
+}
