@@ -93,10 +93,13 @@ async function renderVideo(buffer, vt, origin, tl, zooms, mblur, progress) {
   if (!dcfg) throw new Error('Códec de video no compatible');
   const t0 = origin * vt.timescale;
   const first = tl.segs[0].s0, last = tl.segs.at(-1).s1;
-  // bitrate parecido al original: la recodificación no debe notarse
+  // la recodificación no debe notarse: al menos el promedio del original y, como el zoom mueve todo
+  // el cuadro, el mismo techo por resolución que la grabación (el modo variable no lo gasta en lo quieto)
   const bytes = vt.samples.reduce((n, s) => n + s.size, 0);
   const srcDur = (vt.samples.at(-1).dts + vt.samples.at(-1).dur - vt.samples[0].dts) / vt.timescale;
-  const bitrate = Math.round(Math.min(30e6, Math.max(6e6, ((bytes * 8) / Math.max(0.5, srcDur)) * 1.15)));
+  const bySrc = ((bytes * 8) / Math.max(0.5, srcDur)) * 1.15;
+  const byRes = vt.width * vt.height * FPS * 0.16;
+  const bitrate = Math.round(Math.min(40e6, Math.max(10e6, bySrc, byRes)));
   const ecfg = {
     codec: dcfg.codec, width: vt.width, height: vt.height, bitrate, framerate: FPS,
     avc: { format: 'avc' }, latencyMode: 'realtime', bitrateMode: 'variable',
