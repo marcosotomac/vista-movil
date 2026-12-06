@@ -486,6 +486,18 @@
   let takeRec = false, takePlaying = false, syncIn = !!c.syncInput, syncBusy = false;
   const emitAct = (ev) => {
     if (takePlaying || syncBusy) return;
+    if (ev.sec) {
+      // Nunca exponer contraseñas en claro en tomas guardadas ni reenviarlas por sincronización
+      if (takeRec) {
+        const masked = ev.k === 'char'
+          ? { ...ev, ch: '•' }
+          : ev.k === 'setval'
+            ? { ...ev, val: '•'.repeat(Math.min(12, Math.max(4, String(ev.val || '').length))) }
+            : ev;
+        send({ t: 'take-ev', ev: masked });
+      }
+      return;
+    }
     if (takeRec) send({ t: 'take-ev', ev });
     if (syncIn && ev.k !== 'scroll') send({ t: 'sync-ev', ev });
   };
@@ -893,7 +905,7 @@
       if (silent) finishTap();
       else { clearTimeout(tapTid); tapTid = setTimeout(() => { tapTid = 0; if (takePlaying) finishTap(); }, 95); }
     } else if (st.k === 'char') {
-      const el = findTarget(st) || deepActive();
+      const el = findTarget(st) || (silent && st.sel ? null : deepActive());
       if (!editable(el)) return;
       if (deepActive() !== el) safeFocus(el);
       if (!silent) send({ t: 'kd', kind: 'char', k: secret(el) ? '•' : st.ch });
@@ -911,7 +923,7 @@
       }
       el.dispatchEvent(new KeyboardEvent('keyup', init));
     } else if (st.k === 'key') {
-      const el = findTarget(st) || deepActive();
+      const el = findTarget(st) || (silent && st.sel ? null : deepActive());
       if (!el) return;
       if (deepActive() !== el) safeFocus(el);
       if (!silent) send({ t: 'kd', kind: 'special', k: SPECIAL[st.key] || st.key });
@@ -943,7 +955,7 @@
       }
       el.dispatchEvent(new KeyboardEvent('keyup', init));
     } else if (st.k === 'selall') {
-      const el = findTarget(st) || deepActive();
+      const el = findTarget(st) || (silent && st.sel ? null : deepActive());
       if (el?.select) el.select();
       if (!silent) send({ t: 'kd', kind: 'combo', k: '⌘A' });
     } else if (st.k === 'setval') {
@@ -981,10 +993,17 @@
     if (document.getElementById('__vm-priv-css')) return;
     const st = document.createElement('style');
     st.id = '__vm-priv-css';
-    st.textContent = '[data-vm-blur]{filter:blur(7px)!important;transition:filter .18s ease!important;user-select:none!important}[data-vm-priv-hover]{outline:2px solid #0a84ff!important;outline-offset:2px!important;border-radius:4px!important;cursor:crosshair!important}';
+    st.textContent = '[data-vm-blur]{filter:blur(7px)!important;transition:filter .18s ease!important;user-select:none!important}[data-vm-priv-hover]{outline:2px solid #0a84ff!important;outline-offset:2px!important;border-radius:4px!important;cursor:crosshair!important}@media (prefers-reduced-motion:reduce){[data-vm-blur]{transition:none!important}}';
     (document.head || document.documentElement).appendChild(st);
   };
-  const privCount = () => send({ t: 'priv-n', n: document.querySelectorAll('[data-vm-blur]').length });
+  const privCount = () => {
+    const manual = [];
+    for (const el of document.querySelectorAll('[data-vm-blur="manual"]')) {
+      const s = selectorOf(el);
+      if (s) manual.push(s);
+    }
+    send({ t: 'priv-n', n: document.querySelectorAll('[data-vm-blur]').length, sels: manual });
+  };
   const clearHover = () => { if (privHover) { privHover.removeAttribute('data-vm-priv-hover'); privHover = null; } };
   const privMove = (e) => {
     if (!privPick || privRaf) return;
@@ -1008,7 +1027,7 @@
     if (el.hasAttribute('data-vm-blur')) {
       el.removeAttribute('data-vm-blur');
     } else {
-      el.setAttribute('data-vm-blur', '1');
+      el.setAttribute('data-vm-blur', 'manual');
       privStack.push([el]);
     }
     privCount();
@@ -1058,6 +1077,23 @@
     }
     if (added.length) privStack.push(added);
     privCount();
+  };
+  const privRestore = (auto, sels) => {
+    const apply = () => {
+      if (Array.isArray(sels) && sels.length) {
+        privCss();
+        for (const s of sels) {
+          try {
+            const el = document.querySelector(s);
+            if (el && !el.hasAttribute('data-vm-blur')) el.setAttribute('data-vm-blur', 'manual');
+          } catch {}
+        }
+      }
+      if (auto) privAuto();
+      else if (Array.isArray(sels) && sels.length) privCount();
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply, { once: true });
+    else apply();
   };
   const privUndo = () => {
     while (privStack.length) {
@@ -1274,6 +1310,8 @@
 
   /* ---------- inspector de medidas y tipografía tipo Figma Dev Mode ---------- */
   let inspOn = false, inspHost = null, inspRoot = null, inspHover = null, inspPin = null, inspRaf = 0;
+  let inspTop = 8, inspBot = 72;
+  const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const toHex = (c) => {
     if (!c || c[3] < 0.02) return '';
     const h = (v) => Math.round(v).toString(16).padStart(2, '0');
@@ -1306,13 +1344,10 @@
       .ln{position:fixed;background:#ff2d55;pointer-events:none}
       .ln.h{height:1px}
       .ln.v{width:1px}
-      .gd{position:fixed;border:0;pointer-events:none}
-      .gd.h{height:0;border-top:1px dashed rgba(255,45,85,.45)}
-      .gd.v{width:0;border-left:1px dashed rgba(255,45,85,.45)}
       .pill{position:fixed;transform:translate(-50%,-50%);padding:2px 5px;border-radius:4px;background:#ff2d55;color:#fff;font-size:10px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.28)}
       .hud{position:fixed;left:8px;right:8px;padding:8px 10px;border-radius:10px;background:rgba(22,22,24,.92);color:#fff;backdrop-filter:blur(12px);box-shadow:0 6px 20px rgba(0,0,0,.32);font:500 11px/1.4 system-ui,-apple-system,sans-serif;pointer-events:none}
-      .hud.top{top:8px}
-      .hud.bot{bottom:72px}
+      .hud.top{top:var(--itop,8px)}
+      .hud.bot{bottom:var(--ibot,72px)}
       .hh{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
       .htag{font-weight:700;color:#64d2ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .hsz{font-variant-numeric:tabular-nums;color:rgba(255,255,255,.72);white-space:nowrap}
@@ -1412,14 +1447,16 @@
       const rad = pxVal(cs.borderRadius);
       const hud = document.createElement('div');
       hud.className = 'hud ' + (r.top + r.height / 2 > innerHeight * 0.55 ? 'top' : 'bot');
+      hud.style.setProperty('--itop', inspTop + 'px');
+      hud.style.setProperty('--ibot', inspBot + 'px');
       const parts = [];
-      parts.push(`<span>${font} · ${Math.round(parseFloat(cs.fontSize))}px / ${cs.fontWeight}</span>`);
+      parts.push(`<span>${escHtml(font)} · ${Math.round(parseFloat(cs.fontSize))}px / ${escHtml(cs.fontWeight)}</span>`);
       if (fg) parts.push(`<span class="sw"><i style="background:${fg}"></i>${fg}</span>`);
       if (bgHex) parts.push(`<span class="sw"><i style="background:${bgHex}"></i>bg ${bgHex}</span>`);
       if (pt || pr || pb || pl) parts.push(`<span>pad ${short4(pt, pr, pb, pl)}</span>`);
       if (mt || mr || mb || ml) parts.push(`<span>mar ${short4(mt, mr, mb, ml)}</span>`);
       if (rad) parts.push(`<span>r ${rad}px</span>`);
-      hud.innerHTML = `<div class="hh"><span class="htag">${tagLabel(el)}</span><span class="hsz">${Math.round(r.width)} × ${Math.round(r.height)}</span></div><div class="hrow">${parts.join('')}</div><div class="hint">${inspPin ? 'Fijado · pasa por otro elemento para medir · C copiar CSS · Esc soltar' : 'Clic para fijar y medir distancias · C copiar CSS'}</div>`;
+      hud.innerHTML = `<div class="hh"><span class="htag">${escHtml(tagLabel(el))}</span><span class="hsz">${Math.round(r.width)} × ${Math.round(r.height)}</span></div><div class="hrow">${parts.join('')}</div><div class="hint">${inspPin ? 'Fijado · pasa por otro elemento para medir · C copiar CSS · Esc soltar' : 'Clic para fijar y medir distancias · C copiar CSS'}</div>`;
       frag.appendChild(hud);
     }
     lay.replaceChildren(frag);
@@ -1539,10 +1576,15 @@
     else if (m.t === 'sync-run') runTakeStep(m.step, { silent: true });
     else if (m.t === 'priv-pick') setPrivPick(!!m.on);
     else if (m.t === 'priv-auto') privAuto();
+    else if (m.t === 'priv-restore') privRestore(!!m.auto, m.sels);
     else if (m.t === 'priv-undo') privUndo();
     else if (m.t === 'priv-clear') privClear();
-    else if (m.t === 'xray') setXray(m.cfg, !!m.force);
-    else if (m.t === 'insp') setInspect(!!m.on);
+    else if (m.t === 'xray') setXray(m.cfg);
+    else if (m.t === 'insp') {
+      if (typeof m.top === 'number') inspTop = m.top;
+      if (typeof m.bot === 'number') inspBot = m.bot;
+      setInspect(!!m.on);
+    }
     else if (m.t === 'insp-copy') inspCopyCss();
     else if (m.t === 'fullshot-prep') fullshotPrep();
     else if (m.t === 'fullshot-step') fullshotStep(m.y, !!m.hideFixed);

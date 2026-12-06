@@ -1,17 +1,17 @@
 import { DEVICES, ALIASES, PRESETS, GEO, FRAMES, byId, bezelFor, layout, chromeMajor, identity, withPosture } from './devices.js';
 import { $, $$, el, debounce, nextFrame, wait, toast, openPopover, closePopovers, showMenu } from './ui.js';
 import { attachConsole, addLog, logNav, initConsole } from './console-panel.js';
-import { initOverlay, attachOverlay, overlayScroll, overlayRelayout, overlayFrameReady, toggleOverlay } from './overlay.js';
+import { initOverlay, attachOverlay, destroyOverlay, overlayScroll, overlayRelayout, overlayFrameReady, toggleOverlay } from './overlay.js';
 import { createKeyHud, KEY_HOLD } from './keyhud.js';
 import { initAnnotate, setDrawing, toggleDrawing, isDrawing, rehost, undo as undoDrawing, placeBar } from './annotate.js';
 import { BG_PRESETS, presetCss, getBgImage, setBgImage, renderBackground } from './recbg.js';
 import { parseFmp4, writeMp4, originOf, durationOf, videoTrackOf, decoderConfig, videoSamples } from './mp4.js';
 import { SPEED, detectIdle, segmentsOf, outDuration, needsRender, cutAround, addCut } from './timeline.js';
 import { initTakes, toggleTakes, onTakeEvent, takeFrameReady, isTakeRecording, isTakePlaying, stopTakeRec, stopTakePlay, runTakeForBatch, getTakes, playTake } from './takes.js';
-import { initQaTools, toggleXrayPopover, togglePrivacy, setPrivPick, isPrivPicking, privUndo, onPrivCount, onXrayStats, qaFrameReady, toggleInspect, setInspectMode, isInspecting, inspectCopy, onActivePaneChange } from './xray.js';
+import { initQaTools, toggleXrayPopover, togglePrivacy, setPrivPick, isPrivPicking, placePrivBar, privUndo, onPrivCount, onXrayStats, qaFrameReady, toggleInspect, setInspectMode, isInspecting, inspectCopy, onActivePaneChange } from './xray.js';
 import { initBatch, openBatch, closeBatch, isBatchRunning, stopBatch } from './batch.js';
 import { initPalette, togglePalette, isPaletteOpen, closePalette } from './palette.js';
-import { initShotStudio, openShotStudio, closeShotStudio, isShotStudioOpen, undoShotAnn, copyShotFromKey } from './shot-studio.js';
+import { initShotStudio, openShotStudio, closeShotStudio, isShotStudioOpen, undoShotAnn, copyShotFromKey, refreshShotBg } from './shot-studio.js';
 
 const ext = typeof chrome !== 'undefined' && !!chrome.runtime?.id;
 const MAJOR = chromeMajor();
@@ -54,6 +54,7 @@ let S = { ...DEFAULTS };
 let panes = [];
 let active = null;
 let uid = 0;
+let paneSeq = 0;
 let ready = false;
 let myMap = new Map();
 
@@ -252,7 +253,7 @@ function createPane(cfg, { animate = true } = {}) {
   }
   node.addEventListener('pointerdown', () => setActive(p));
   attachConsole(p, node, () => deviceOf(p).name);
-  attachOverlay(p, node, panes.length);
+  attachOverlay(p, node, paneSeq++);
   initGrip(p, $('.grip', node));
   initKeyboard(p);
   for (const t of ['pointermove', 'pointerdown', 'pointerup', 'pointerleave']) p.screen.addEventListener(t, (e) => screenPointer(p, e), { passive: true });
@@ -420,6 +421,7 @@ function setHost(p, url) {
 function startProgress(p) {
   const bar = p.parts.progress;
   p.progressAnim?.cancel();
+  if (reduceMotion.matches) { bar.style.opacity = '0'; return; }
   p.progressAnim = bar.animate(
     [{ transform: 'scaleX(0)', opacity: 1 }, { transform: 'scaleX(.3)', opacity: 1, offset: .1 }, { transform: 'scaleX(.88)', opacity: 1 }],
     { duration: 9000, easing: 'cubic-bezier(.1,.7,.2,1)', fill: 'forwards' },
@@ -430,6 +432,7 @@ function endProgress(p) {
   if (!p.progressAnim) return;
   const from = getComputedStyle(bar).transform;
   p.progressAnim.cancel();
+  if (reduceMotion.matches) { p.progressAnim = null; return; }
   p.progressAnim = bar.animate(
     [{ transform: from, opacity: 1 }, { transform: 'scaleX(1)', opacity: 1, offset: .6 }, { transform: 'scaleX(1)', opacity: 0 }],
     { duration: 380, easing: 'ease-out', fill: 'forwards' },
@@ -446,7 +449,7 @@ async function changeDevice(p, id) {
   if (p.select && p.select.value !== id) p.select.value = id;
   if (baseOf(p).fold && !prev.fold) p.posture = 'open';
   render(p);
-  if (p === panes[0]) await syncRules();
+  if (p === (active || panes[0])) await syncRules(p.deviceId);
   mountFrame(p);
   save();
 }
@@ -456,11 +459,13 @@ function rotate(p) {
   p.land = !p.land;
   render(p);
   // La animación usa solo transform (compositor): sin reflow mientras gira
-  const k = (before / p.scale).toFixed(4);
-  p.device.animate(
-    [{ transform: `rotate(${p.land ? 90 : -90}deg) scale(${k})` }, { transform: 'none' }],
-    { duration: 420, easing: 'cubic-bezier(.3,.9,.25,1)' },
-  );
+  if (!reduceMotion.matches) {
+    const k = (before / p.scale).toFixed(4);
+    p.device.animate(
+      [{ transform: `rotate(${p.land ? 90 : -90}deg) scale(${k})` }, { transform: 'none' }],
+      { duration: 420, easing: 'cubic-bezier(.3,.9,.25,1)' },
+    );
+  }
   save();
 }
 
@@ -476,8 +481,8 @@ function postureMenu(p, anchor) {
 
 // Foto instantánea de la pantalla para que el contenido viaje en las hojas 3D mientras se pliega.
 // captureVisibleTab admite ~2 llamadas por segundo: si falla, la animación sigue con la pantalla apagada.
-async function snapScreen(p) {
-  if (!ext) return null;
+async function snapScreen() {
+  if (!ext || document.hidden) return null;
   try {
     // sin decodificar ni recortar: la foto completa de la pestaña se encuadra con background-position
     return await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'jpeg', quality: 90 });
@@ -499,7 +504,7 @@ async function setPosture(p, posture) {
   p.folding = true;
   const closing = posture === 'closed';
   if (p.kbOpen) hideKb(p, true);
-  const shot = await snapScreen(p);
+  const shot = await snapScreen();
   if (!shot) {
     p.screen.classList.add('lcd');
     await p.screen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: 'ease-in', pseudoElement: '::after' }).finished.catch(() => {});
@@ -596,14 +601,16 @@ function buildFold(r, scale, vars, vertical, shot, closing, sr) {
 function removePane(p) {
   if (panes.length === 1) return;
   if (rec && rec.spec.pane === p) stopRecording();
-  const first = panes[0] === p;
+  destroyOverlay(p);
+  if (p.dot?.raf) { cancelAnimationFrame(p.dot.raf); p.dot.raf = 0; }
+  const wasActive = active === p;
   panes = panes.filter((x) => x !== p);
   if (S.zoom === 'fit') panes.forEach(applyScale);
   p.el.classList.add('leaving');
   p.el.addEventListener('animationend', () => p.el.remove(), { once: true });
-  if (active === p) setActive(panes[0]);
+  if (wasActive) setActive(panes[0]);
   updatePaneFlags();
-  if (first) syncRules();
+  syncRules();
   save();
 }
 
@@ -618,6 +625,7 @@ function setActive(p) {
   if (panes.length > 1) p.el.classList.add('active');
   if (p.url && document.activeElement !== urlInput) urlInput.value = p.url;
   onActivePaneChange();
+  if (ready && panes.length > 1) syncRules(p.deviceId);
 }
 
 /* ---------- redimensionar arrastrando ---------- */
@@ -801,6 +809,10 @@ function reloadAll() {
   }
 }
 
+function sameOrigin(a, b) {
+  try { return !!a && !!b && new URL(a).origin === new URL(b).origin; } catch { return false; }
+}
+
 addEventListener('message', (e) => {
   const m = e.data;
   if (!m || m.__vm !== 1) return;
@@ -821,12 +833,16 @@ addEventListener('message', (e) => {
     case 'mark': addRecMark(); break;
     case 'take-ev': onTakeEvent(p, m.ev); break;
     case 'sync-ev':
-      if (S.syncInput) for (const q of panes) if (q !== p) q.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'sync-run', step: m.ev }, '*');
+      if (S.syncInput && !m.ev?.sec) {
+        for (const q of panes) if (q !== p && sameOrigin(p.url, q.url)) q.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'sync-run', step: m.ev }, '*');
+      }
       break;
-    case 'priv-n': onPrivCount(p, m.n); break;
+    case 'priv-n': onPrivCount(p, m.n, m.sels); break;
     case 'xray-stats': onXrayStats(p, m.stats); break;
     case 'insp-css':
-      navigator.clipboard?.writeText(m.css).then(() => toast('CSS copiado al portapapeles')).catch(() => toast('No se pudo copiar el CSS'));
+      if (isInspecting() && p === (active || panes[0]) && typeof m.css === 'string' && m.css.length > 0 && m.css.length <= 2500) {
+        navigator.clipboard?.writeText(m.css).then(() => toast('CSS copiado al portapapeles')).catch(() => toast('No se pudo copiar el CSS'));
+      }
       break;
     case 'insp-off': setInspectMode(false); break;
     case 'fullshot-info':
@@ -859,13 +875,22 @@ function onNav(p, m) {
   if (p === active || panes.length === 1) { S.url = m.url; save(); }
 }
 
-async function syncRules(deviceId = panes[0]?.deviceId) {
+async function syncRules(deviceId = (active || panes[0])?.deviceId) {
   if (!ext || !deviceId) return;
   const id = identity(deviceOf({ deviceId }), MAJOR);
   await send({ type: 'rules', ua: id.ua || null, os: id.os, lang: S.lang || null });
 }
 
 /* ---------- capturas ---------- */
+
+async function ensureSimTabVisible() {
+  if (document.hidden) throw new Error('Mantén esta pestaña activa durante la captura');
+  if (!ext || !chrome.tabs?.getCurrent) return;
+  const self = await chrome.tabs.getCurrent().catch(() => null);
+  if (!self) return;
+  const [cur] = await chrome.tabs.query({ active: true, windowId: self.windowId }).catch(() => []);
+  if (cur && cur.id !== self.id) throw new Error('Mantén esta pestaña activa durante la captura');
+}
 
 async function capturePane(p, withFrame) {
   if (!ext) { toast('Las capturas funcionan dentro de la extensión'); return null; }
@@ -881,6 +906,7 @@ async function capturePane(p, withFrame) {
   if (boosted) await wait(120);
   let blob = null;
   try {
+    await ensureSimTabVisible();
     const dataUrl = await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'png' });
     const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
     try {
@@ -962,6 +988,7 @@ async function captureFullPage(p) {
   if (adjusted) await wait(120);
 
   const captureSlice = async () => {
+    await ensureSimTabVisible();
     const dataUrl = await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'png' });
     const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
     const k = img.width / innerWidth;
@@ -1035,7 +1062,9 @@ function opaqueBg(node) {
     const a = m ? Number(m[1].split(/[ ,/]+/)[3] ?? 1) : 1;
     if (a > 0.98) return c;
   }
-  return matchMedia('(prefers-color-scheme: dark)').matches ? '#1c1c1e' : '#f2f2f7';
+  const dt = document.documentElement.dataset.theme;
+  const dark = dt === 'dark' || (!dt && matchMedia('(prefers-color-scheme: dark)').matches);
+  return dark ? '#1c1c1e' : '#f2f2f7';
 }
 
 // Lámina con todos los dispositivos: fondo, aire alrededor y el nombre de cada uno
@@ -1118,7 +1147,8 @@ function spawnRipple(p, x, y) {
 function moveDot(p, x, y, down) {
   if (rec) { feedFocus(p, x, y, down); logAct(); }
   const d = (p.dot ||= { x, y, vx: 0, vy: 0, tx: x, ty: y, on: false, down: false, raf: 0, t: 0 });
-  if (!d.on) {
+  if (!d.on || reduceMotion.matches) {
+    if (d.raf) { cancelAnimationFrame(d.raf); d.raf = 0; }
     d.x = d.tx = x; d.y = d.ty = y; d.vx = d.vy = 0; d.on = true;
     p.tdot.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
   } else {
@@ -1232,6 +1262,7 @@ function initRecSetup() {
     if (!f) return;
     try { const bmp = await createImageBitmap(f); bmp.close(); } catch { toast('Esa imagen no se puede abrir'); return; }
     await setBgImage(f).catch(() => {});
+    refreshShotBg();
     if (bgThumb) URL.revokeObjectURL(bgThumb);
     bgThumb = URL.createObjectURL(f);
     S.rec = { ...recOpts(), bg: 'image' };
@@ -1320,7 +1351,7 @@ async function beginRecording(spec) {
     margin: fmt ? (tilt ? 0.84 : spec.kind === 'all' ? 0.94 : 0.9) : 1,
     worker: null, gen: null, audioCtx: null,
     bubble: { ...(S.recBubble || { x: 0, y: 0, d: 0.24 }), on: !!media?.getVideoTracks().length },
-    mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null,
+    mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelCountdown: null,
     marks: [], acts: [],
   };
   const recBg = S.bg || getComputedStyle(document.body).backgroundColor;
@@ -1346,7 +1377,15 @@ async function beginRecording(spec) {
     if (window.RestrictionTarget && track.restrictTo) { await track.restrictTo(await RestrictionTarget.fromElement(target)); captured = true; }
   } catch {}
   if (!captured) {
-    try { if (window.CropTarget && track.cropTo) await track.cropTo(await CropTarget.fromElement(target)); } catch {}
+    try {
+      if (window.CropTarget && track.cropTo) { await track.cropTo(await CropTarget.fromElement(target)); captured = true; }
+    } catch {}
+  }
+  if (!captured) {
+    cleanupRecording();
+    spec.onCancelled?.();
+    toast('No se pudo aislar el dispositivo. Selecciona esta pestaña al capturar.');
+    return;
   }
 
   // Compositor en un worker: lienzo, zoom automático y burbuja de cámara salen en el video
@@ -1685,7 +1724,7 @@ async function finishRecording(chunks, type, meta = {}) {
 }
 
 // Graba una variante del lote reutilizando la pista maestra (clonada) sin abrir el editor
-async function recordBatchVariant({ stream, pane, take, fileName: outName }) {
+async function recordBatchVariant({ stream, pane, take, fileName: outName, scoped = false }) {
   if (rec || recStarting) return false;
   const o = recOpts();
   const kind = o.kind === 'screen' ? 'screen' : 'device';
@@ -1704,7 +1743,7 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName }) {
       margin: fmt ? (tilt ? 0.84 : 0.9) : 1,
       worker: null, gen: null, audioCtx: null,
       bubble: { x: 0.84, y: 0.86, d: 0.24, on: false },
-      mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null,
+      mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelCountdown: null,
       marks: [], acts: [],
     };
     const recBg = S.bg || getComputedStyle(document.body).backgroundColor;
@@ -1717,11 +1756,14 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName }) {
     rec.view = cropScreen ? bare.screen : cropDevice ? pane.device : target;
 
     await nextFrame();
-    let captured = false;
-    try { if (window.RestrictionTarget && track.restrictTo) { await track.restrictTo(await RestrictionTarget.fromElement(target)); captured = true; } } catch {}
+    let captured = !!scoped;
     if (!captured) {
-      try { if (window.CropTarget && track.cropTo) await track.cropTo(await CropTarget.fromElement(target)); } catch {}
+      try { if (window.RestrictionTarget && track.restrictTo) { await track.restrictTo(await RestrictionTarget.fromElement(target)); captured = true; } } catch {}
     }
+    if (!captured) {
+      try { if (window.CropTarget && track.cropTo) { await track.cropTo(await CropTarget.fromElement(target)); captured = true; } } catch {}
+    }
+    if (!captured) return false;
 
     let videoTrack = track;
     if (canCompose) {
@@ -1825,13 +1867,12 @@ function openEditor({ parsed, full, name, marks = [], acts = [] }) {
   const cleanMarks = marks.filter((m) => m > 0.05 && m < dur - 0.05).sort((a, b) => a - b);
   const idle = detectIdle(acts, dur);
   Object.assign(ed, {
-    open: true, saved: false, parsed, full, name, dur, url, a: 0, b: 1,
+    open: true, saved: false, rev: 0, parsed, full, name, dur, url, a: 0, b: 1,
     marks: cleanMarks, cuts: [], selCut: -1, idle, speedOn: false,
     token: (ed.token || 0) + 1, gifBusy: false, renderBusy: false,
     cut: null, rendered: null, gif: null,
   });
   const t = videoTrackOf(parsed);
-  card.style.setProperty('--ar', `${t.width} / ${t.height}`);
   card.style.setProperty('--arn', (t.width / t.height).toFixed(4));
   // las bandas de la vista previa toman el fondo del propio video: se ve continuo, sin barras negras
   card.style.setProperty('--vbg', S.bg || getComputedStyle(document.body).backgroundColor);
@@ -1898,6 +1939,7 @@ function closeEditor() {
 function markDirty() {
   const card = $('#recdone');
   ed.saved = false;
+  ed.rev = (ed.rev || 0) + 1;
   const d = $('[data-a="discard"]', card);
   d.textContent = 'Descartar';
   d.classList.remove('danger');
@@ -2143,7 +2185,7 @@ function ensureRendered(onProgress) {
       if (err || token !== ed.token) { reject(new Error(err || 'Cancelado')); return; }
       const blob = new Blob([done.mp4], { type: 'video/mp4' });
       if (ed.rendered?.url) URL.revokeObjectURL(ed.rendered.url);
-      ed.rendered = { key, blob, parsed: done.parsed, duration: done.duration, url: null };
+      ed.rendered = { key, blob, parsed: done.parsed, duration: done.duration, audioDropped: !!done.audioDropped, url: null };
       resolve(ed.rendered);
     };
     w.onerror = (e) => { e.preventDefault(); finish(e.message || 'error interno'); };
@@ -2164,15 +2206,22 @@ async function saveVideo() {
   const saveBtn = $('[data-a="save"]', card);
   const segs = edSegs();
   if (!segs.length) return;
-  let blob;
+  let blob, audioDropped = false;
+  const rev = ed.rev || 0;
   if (needsRender(segs)) {
     const token = ed.token;
     saveBtn.disabled = true;
     saveBtn.textContent = 'Procesando 0 %';
     try {
-      const r = await ensureRendered((p) => { if (token === ed.token && ed.open) saveBtn.textContent = `Procesando ${Math.round(p * 100)} %`; });
+      const r = await ensureRendered((p) => { if (token === ed.token && rev === ed.rev && ed.open) saveBtn.textContent = `Procesando ${Math.round(p * 100)} %`; });
       if (token !== ed.token || !ed.open) return;
+      if (rev !== ed.rev) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Guardar video';
+        return;
+      }
       blob = r.blob;
+      audioDropped = !!r.audioDropped;
     } catch (err) {
       if (token === ed.token && ed.open) {
         saveBtn.disabled = false;
@@ -2188,6 +2237,7 @@ async function saveVideo() {
   }
   download(blob, ed.name);
   ed.saved = true;
+  if (audioDropped) toast('Video guardado sin audio (el códec de audio no se pudo recodificar)', 4200);
   saveBtn.textContent = 'Guardado';
   $('[data-a="discard"]', card).textContent = 'Cerrar';
   $('[data-a="discard"]', card).classList.remove('danger');
@@ -2660,12 +2710,12 @@ function togglePresent() {
   closePopovers();
   if (on) toast('Modo presentación · P o Esc para salir');
   setPointerTracking();
-  setTimeout(() => { panes.forEach(applyScale); placeBar(); }, 320);
+  setTimeout(() => { panes.forEach(applyScale); placeBar(); placePrivBar(); }, 320);
 }
 
 async function applyPreset(ids) {
   if (rec && rec.spec.kind !== 'all') stopRecording();
-  for (const p of panes) p.el.remove();
+  for (const p of panes) { destroyOverlay(p); p.el.remove(); }
   panes = [];
   active = null;
   const cfgs = ids.map((x) => (typeof x === 'string' ? { deviceId: x } : { deviceId: x.id, posture: x.posture }));
@@ -2680,7 +2730,10 @@ async function applyPreset(ids) {
 addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); togglePalette(); return; }
-  if (isPaletteOpen()) return;
+  if (isPaletteOpen()) {
+    if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+    return;
+  }
   if (isShotStudioOpen()) {
     if (e.key === 'Escape') { e.preventDefault(); closeShotStudio(); return; }
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); undoShotAnn(); return; }
@@ -2722,7 +2775,7 @@ addEventListener('keydown', (e) => {
     else if (document.body.classList.contains('present')) togglePresent();
     return;
   }
-  if (mod || e.altKey || e.target.closest('input, select, textarea')) return;
+  if (mod || e.altKey || e.target.closest('input, select, textarea') || !$('#batchmodal').hidden) return;
   const p = active || panes[0];
   switch (e.key.toLowerCase()) {
     case 'r': rotate(p); break;
@@ -2824,13 +2877,25 @@ new ResizeObserver(relayout).observe(stage);
   initRecSetup();
   initEditor();
   initConsole();
-  initAnnotate({ hostFor: () => rec?.target || panesEl, onActivity: () => logAct(), onChange: (on) => $('#drawbtn').classList.toggle('on', on) });
+  initAnnotate({
+    hostFor: () => rec?.target || panesEl,
+    onActivity: () => logAct(),
+    onChange: (on) => {
+      $('#drawbtn').classList.toggle('on', on);
+      if (on) { closePopovers(); if (isPrivPicking()) setPrivPick(false); if (isInspecting()) setInspectMode(false); }
+    },
+  });
   $('#drawbtn').addEventListener('click', toggleDrawing);
   initOverlay({ panes: () => panes, frameOf: (p) => p.iframe?.contentWindow, modeFull: () => S.mode === 'full' });
-  initQaTools({ panes: () => panes, activePane: () => active || panes[0] });
+  initQaTools({
+    panes: () => panes,
+    activePane: () => active || panes[0],
+    onToolOpen: () => { if (isDrawing()) setDrawing(false); },
+    inspInsets: (p) => ({ top: S.mode === 'full' && S.frame ? 54 : 8, bot: S.mode === 'browser' && p?.os === 'ios' ? 72 : 12 }),
+  });
   initShotStudio();
   initPalette({
-    onOpen: () => closePopovers(),
+    onOpen: () => { closePopovers(); if (rec && !rec.mr) stopRecording(); },
     buildItems: () => buildPaletteItems(),
   });
   initBatch({

@@ -49,7 +49,6 @@
     <symbol id="i-pause" viewBox="0 0 20 20"><rect x="5.5" y="4.5" width="3" height="11" rx="1" fill="currentColor"/><rect x="11.5" y="4.5" width="3" height="11" rx="1" fill="currentColor"/></symbol>
     <symbol id="i-play" viewBox="0 0 20 20"><path d="M6.5 4.8v10.4a.8.8 0 0 0 1.2.7l8.3-5.2a.8.8 0 0 0 0-1.4L7.7 4.1a.8.8 0 0 0-1.2.7z" fill="currentColor"/></symbol>
     <symbol id="i-stop" viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" rx="2" fill="currentColor"/></symbol>
-    <symbol id="i-tabs" viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
     <symbol id="i-dots" viewBox="0 0 20 20"><circle cx="5" cy="10" r="1.5" fill="currentColor"/><circle cx="10" cy="10" r="1.5" fill="currentColor"/><circle cx="15" cy="10" r="1.5" fill="currentColor"/></symbol>
     <symbol id="i-bksp" viewBox="0 0 24 18"><path d="M8 2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-6-7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m11 6 6 6m0-6-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
     <symbol id="i-shift" viewBox="0 0 20 20"><path d="M10 3 3 10.5h4V17h6v-6.5h4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
@@ -414,18 +413,18 @@
 <div id="recframe" hidden><span></span><div id="keyhud" aria-hidden="true"></div></div>
 <div id="cambubble" hidden title="Arrastra para mover · rueda para cambiar el tamaño"><video muted playsinline autoplay></video></div>
 
-<div id="cmdk" hidden>
+<div id="cmdk" role="dialog" aria-modal="true" aria-label="Paleta de comandos" hidden>
   <div class="ck-card">
     <div class="ck-top">
       <svg><use href="#i-search"/></svg>
-      <input id="cmdk-in" type="text" placeholder="Buscar acción, dispositivo, toma o ajuste…" autocomplete="off" spellcheck="false">
+      <input id="cmdk-in" type="text" placeholder="Buscar acción, dispositivo, toma o ajuste…" autocomplete="off" spellcheck="false" aria-label="Buscar comando">
       <kbd class="ck-esc">Esc</kbd>
     </div>
-    <div id="cmdk-list"></div>
+    <div id="cmdk-list" role="listbox"></div>
   </div>
 </div>
 
-<div id="shotstudio" hidden>
+<div id="shotstudio" role="dialog" aria-modal="true" aria-label="Estudio de captura" hidden>
   <div class="ss-card">
     <div class="ss-head">
       <div><span class="ss-title">Estudio de captura</span><span class="ss-dim"></span></div>
@@ -488,7 +487,7 @@
   </div>
 </div>
 
-<div id="batchmodal" hidden>
+<div id="batchmodal" role="dialog" aria-modal="true" aria-label="Grabar lote multi-versión" hidden>
   <div class="bm-card">
     <div class="bm-head">
       <div><div class="bm-title">Grabar lote multi-versión</div><div class="bm-sub"></div></div>
@@ -507,7 +506,7 @@
   </div>
 </div>
 
-<div id="recdone" hidden>
+<div id="recdone" role="dialog" aria-modal="true" aria-label="Editor de grabación" hidden>
   <div class="rd-preview" title="Arrastra el video a Finder o a otra app"><video playsinline preload="auto" draggable="true"></video></div>
   <div class="rd-trim">
     <canvas class="rd-strip"></canvas>
@@ -548,7 +547,7 @@
     <div class="sizer">
       <div class="scaler">
         <div class="device">
-          <i class="hw hw1"></i><i class="hw hw2"></i><i class="hw hw3"></i><i class="hw hw4"></i>
+          <i class="hw"></i><i class="hw"></i><i class="hw"></i><i class="hw"></i>
           <div class="screen">
             <div class="sys-top"><span class="clock">9:41</span><span class="icons"><svg class="sig"><use href="#i-signal"/></svg><svg class="bat" viewBox="0 0 27 12"><rect x=".5" y=".5" width="22" height="11" rx="3.3" fill="none" stroke="currentColor" opacity=".4"/><rect class="lvl" x="2" y="2" width="19" height="8" rx="1.8" fill="currentColor"/><path d="M24 4v4c.8-.3 1.3-1.1 1.3-2S24.8 4.3 24 4" fill="currentColor" opacity=".45"/></svg></span></div>
             <div class="br-top"><div class="omni"><svg class="lock"><use href="#i-lock"/></svg><span class="host"></span></div></div>
