@@ -32,6 +32,11 @@
     <symbol id="i-repeat" viewBox="0 0 20 20"><path d="M14.5 4.2 17 6.5l-2.5 2.3M5.5 15.8 3 13.5l2.5-2.3M16.6 6.5H7.2A3.2 3.2 0 0 0 4 9.7v.3M3.4 13.5h9.4a3.2 3.2 0 0 0 3.2-3.2V10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-eyeoff" viewBox="0 0 20 20"><path d="M3 10s2.6-4.8 7-4.8c1.3 0 2.5.4 3.5 1M17 10s-2.6 4.8-7 4.8c-1.3 0-2.5-.4-3.5-1M8.2 8.2a2.5 2.5 0 0 0 3.6 3.6M3.5 3.5l13 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-xray" viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="10" cy="10" r="2.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3.5v2M10 14.5v2M3.5 10h2M14.5 10h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-ruler" viewBox="0 0 20 20"><path d="M4.2 13.2 13.2 4.2a1.2 1.2 0 0 1 1.7 0l.9.9a1.2 1.2 0 0 1 0 1.7l-9 9a1.2 1.2 0 0 1-1.7 0l-.9-.9a1.2 1.2 0 0 1 0-1.7zM11.2 6.2l1.6 1.6M8.8 8.6l1.3 1.3M6.4 11l1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m13 13 3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9.2 7.5 10.4 6.5v7M8.8 13.5h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-rect" viewBox="0 0 20 20"><rect x="3.5" y="5" width="13" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-blur" viewBox="0 0 20 20"><rect x="3.5" y="5" width="13" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/><circle cx="7.5" cy="10" r="1.2" fill="currentColor"/><circle cx="10" cy="10" r="1.2" fill="currentColor" opacity=".6"/><circle cx="12.5" cy="10" r="1.2" fill="currentColor" opacity=".35"/></symbol>
     <symbol id="i-x" viewBox="0 0 20 20"><path d="m6 6 8 8M14 6l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 20 20"><path d="M6 3.8h8a.8.8 0 0 1 .8.8v11.6L10 13l-4.8 3.2V4.6a.8.8 0 0 1 .8-.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-out" viewBox="0 0 20 20"><path d="M8.5 5H6a1.5 1.5 0 0 0-1.5 1.5v7.5A1.5 1.5 0 0 0 6 15.5h7.5A1.5 1.5 0 0 0 15 14v-2.5M11.5 4.5h4v4M15.5 4.5 9.5 10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -96,7 +101,9 @@
     <button class="ib" id="drawbtn" title="Dibujar sobre la pantalla (A)"><svg><use href="#i-pen"/></svg></button>
     <button class="ib" id="privbtn" title="Modo privacidad: censurar datos (B)"><svg><use href="#i-eyeoff"/></svg></button>
     <button class="ib" id="xraybtn" title="Rayos X de UX móvil (X)"><svg><use href="#i-xray"/></svg></button>
+    <button class="ib" id="inspectbtn" title="Inspector de medidas y tipografía (I)"><svg><use href="#i-ruler"/></svg></button>
     <button class="ib" id="presentbtn" title="Modo presentación (P)"><svg><use href="#i-present"/></svg></button>
+    <button class="ib" id="cmdkbtn" title="Paleta de comandos (⌘K)"><svg><use href="#i-search"/></svg></button>
     <button class="ib" id="settingsbtn" title="Ajustes"><svg><use href="#i-sliders"/></svg></button>
   </div>
 </header>
@@ -265,6 +272,7 @@
 
   <div class="tab" data-tab="atajos" hidden>
     <div class="sec keys">
+      <div><kbd>⌘K</kbd> Paleta de comandos</div>
       <div><kbd>⌘L</kbd> Dirección</div>
       <div><kbd>⌘R</kbd> Recargar</div>
       <div><kbd>R</kbd> Rotar</div>
@@ -276,6 +284,7 @@
       <div><kbd>A</kbd> Dibujar</div>
       <div><kbd>B</kbd> Modo privacidad</div>
       <div><kbd>X</kbd> Rayos X UX</div>
+      <div><kbd>I</kbd> Inspector Figma</div>
       <div><kbd>O</kbd> Capa de diseño</div>
       <div><kbd>P</kbd> Presentación</div>
       <div><kbd>0</kbd> Ajustar zoom</div>
@@ -404,6 +413,80 @@
 
 <div id="recframe" hidden><span></span><div id="keyhud" aria-hidden="true"></div></div>
 <div id="cambubble" hidden title="Arrastra para mover · rueda para cambiar el tamaño"><video muted playsinline autoplay></video></div>
+
+<div id="cmdk" hidden>
+  <div class="ck-card">
+    <div class="ck-top">
+      <svg><use href="#i-search"/></svg>
+      <input id="cmdk-in" type="text" placeholder="Buscar acción, dispositivo, toma o ajuste…" autocomplete="off" spellcheck="false">
+      <kbd class="ck-esc">Esc</kbd>
+    </div>
+    <div id="cmdk-list"></div>
+  </div>
+</div>
+
+<div id="shotstudio" hidden>
+  <div class="ss-card">
+    <div class="ss-head">
+      <div><span class="ss-title">Estudio de captura</span><span class="ss-dim"></span></div>
+      <div class="ss-tools">
+        <button class="ss-tb" data-stool="pin" title="Pines numerados (① ② ③)"><svg><use href="#i-pin"/></svg></button>
+        <button class="ss-tb" data-stool="arrow" title="Flecha"><svg><use href="#i-arrow"/></svg></button>
+        <button class="ss-tb" data-stool="rect" title="Marco resaltado"><svg><use href="#i-rect"/></svg></button>
+        <button class="ss-tb" data-stool="blur" title="Censurar zona"><svg><use href="#i-blur"/></svg></button>
+        <i class="db-sep"></i>
+        <div class="ss-cols">
+          <button data-scol="#ff3b30" title="Rojo" style="--c:#ff3b30"></button>
+          <button data-scol="#0a84ff" title="Azul" style="--c:#0a84ff"></button>
+          <button data-scol="#34c759" title="Verde" style="--c:#34c759"></button>
+          <button data-scol="#ffcc00" title="Amarillo" style="--c:#ffcc00"></button>
+        </div>
+        <i class="db-sep"></i>
+        <button class="ss-tb" data-a="undo" title="Deshacer (⌘Z)" disabled><svg><use href="#i-back"/></svg></button>
+        <button class="ss-tb" data-a="clear" title="Limpiar anotaciones" disabled><svg><use href="#i-trash"/></svg></button>
+      </div>
+      <button class="ib sm" data-a="close" title="Cerrar (Esc)"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="ss-main">
+      <div class="ss-stage"><canvas id="shotcanvas"></canvas></div>
+      <aside class="ss-side">
+        <div class="ss-grp">
+          <div class="sec-title">Fondo</div>
+          <div class="bgsw ss-bg">
+            <button data-sbg="transparent" title="Transparente" class="ss-tr"></button>
+            <button data-sbg="niebla" title="Niebla"></button>
+            <button data-sbg="arena" title="Arena"></button>
+            <button data-sbg="salvia" title="Salvia"></button>
+            <button data-sbg="oceano" title="Océano"></button>
+            <button data-sbg="grafito" title="Grafito"></button>
+            <button data-sbg="image" title="Tu imagen"><svg><use href="#i-plus"/></svg></button>
+          </div>
+        </div>
+        <div class="ss-grp">
+          <div class="sec-title">Proporción</div>
+          <div class="seg small">
+            <button data-sratio="auto">Auto</button>
+            <button data-sratio="16:9">16:9</button>
+            <button data-sratio="4:5">4:5</button>
+            <button data-sratio="1:1">1:1</button>
+          </div>
+        </div>
+        <div class="ss-grp">
+          <label class="row"><span>Margen</span><input type="range" min="0" max="140" data-sk="pad"></label>
+          <label class="row"><span>Esquinas</span><input type="range" min="0" max="56" data-sk="rad"></label>
+          <label class="row"><span>Sombra</span><input type="checkbox" class="switch" data-sk="shadow" checked></label>
+        </div>
+        <p class="hint">Haz clic sobre la captura para poner pines ① ② ③ o arrastra para flechas, marcos y censuras.</p>
+      </aside>
+    </div>
+    <div class="ss-foot">
+      <span class="hint">⌘C copiar · ⌘Z deshacer · Esc cerrar</span>
+      <span class="rd-sp"></span>
+      <button class="rd-btn" data-a="save">Guardar PNG</button>
+      <button class="rd-btn primary" data-a="copy">Copiar PNG</button>
+    </div>
+  </div>
+</div>
 
 <div id="batchmodal" hidden>
   <div class="bm-card">

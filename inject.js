@@ -372,7 +372,7 @@
     const stopMomentum = () => { if (momentum) cancelAnimationFrame(momentum); momentum = 0; html().remove('__vm-s'); };
 
     addEventListener('mousedown', (e) => {
-      if (privPick || e.button !== 0 || !e.isTrusted) return;
+      if (privPick || inspOn || e.button !== 0 || !e.isTrusted) return;
       stopMomentum();
       tgt = e.target; id++;
       const allowed = fire('touchstart', e);
@@ -495,9 +495,10 @@
     if (ptrOn) send({ t: 'kd', kind: k === '\b' || k === '\n' ? 'special' : 'char', k: k === '\b' ? '⌫' : k === '\n' ? '⏎' : secret(el) ? '•' : k });
     if ((takeRec || syncIn) && !takePlaying && !syncBusy) {
       const sel = selectorOf(el);
-      if (k === '\b') emitAct({ k: 'key', sel, key: 'Backspace' });
-      else if (k === '\n') emitAct({ k: 'key', sel, key: 'Enter' });
-      else emitAct({ k: 'char', sel, ch: k });
+      const sec = secret(el) || undefined;
+      if (k === '\b') emitAct({ k: 'key', sel, key: 'Backspace', sec });
+      else if (k === '\n') emitAct({ k: 'key', sel, key: 'Enter', sec });
+      else emitAct({ k: 'char', sel, ch: k, sec });
     }
     if (k === '\b') { document.execCommand('delete'); return; }
     if (k === '\n') {
@@ -674,10 +675,11 @@
       const el = deepActive();
       if (editable(el)) {
         const sel = selectorOf(el);
-        if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') emitAct({ k: 'selall', sel });
+        const sec = secret(el) || undefined;
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') emitAct({ k: 'selall', sel, sec });
         else if (!e.metaKey && !e.ctrlKey && !e.altKey) {
-          if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape') emitAct({ k: 'key', sel, key: e.key });
-          else if ([...e.key].length === 1) emitAct({ k: 'char', sel, ch: e.key });
+          if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape') emitAct({ k: 'key', sel, key: e.key, sec });
+          else if ([...e.key].length === 1) emitAct({ k: 'char', sel, ch: e.key, sec });
         }
       }
     }
@@ -771,7 +773,7 @@
 
   let lastLabelT = 0;
   document.addEventListener('click', (e) => {
-    if (privPick || (!takeRec && !syncIn) || takePlaying || syncBusy || !e.isTrusted) return;
+    if (privPick || inspOn || (!takeRec && !syncIn) || takePlaying || syncBusy || !e.isTrusted) return;
     const now = performance.now();
     // un clic en <label> dispara un segundo clic sintético en su <input>
     if (e.target?.tagName === 'INPUT' && now - lastLabelT < 50) return;
@@ -796,7 +798,7 @@
   document.addEventListener('input', (e) => {
     if ((!takeRec && !syncIn) || takePlaying || syncBusy) return;
     if ((e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText') && editable(e.target)) {
-      emitAct({ k: 'setval', sel: selectorOf(e.target), val: e.target.value ?? e.target.textContent });
+      emitAct({ k: 'setval', sel: selectorOf(e.target), val: e.target.value ?? e.target.textContent, sec: secret(e.target) || undefined });
     }
   }, { capture: true, passive: true });
 
@@ -861,6 +863,7 @@
     const { x, y } = pointOf(el, st);
     send({ t: 'ptr', x, y, d: false });
   };
+  let tapTid = 0;
   const safeFocus = (el) => {
     if (!el?.focus || !document.hasFocus()) return;
     try { el.focus({ preventScroll: true }); } catch {}
@@ -888,7 +891,7 @@
         else tgt.dispatchEvent(new MouseEvent('click', common));
       };
       if (silent) finishTap();
-      else setTimeout(finishTap, 95);
+      else { clearTimeout(tapTid); tapTid = setTimeout(() => { tapTid = 0; if (takePlaying) finishTap(); }, 95); }
     } else if (st.k === 'char') {
       const el = findTarget(st) || deepActive();
       if (!editable(el)) return;
@@ -999,7 +1002,7 @@
     if (!privPick) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    const el = privHover || document.elementFromPoint(e.clientX, e.clientY);
+    const el = document.elementFromPoint(e.clientX, e.clientY) || privHover;
     if (!el || el === document.documentElement || el === document.body || el.id === '__vm-xray-host') return;
     privCss();
     if (el.hasAttribute('data-vm-blur')) {
@@ -1269,6 +1272,255 @@
     scanXray();
   };
 
+  /* ---------- inspector de medidas y tipografía tipo Figma Dev Mode ---------- */
+  let inspOn = false, inspHost = null, inspRoot = null, inspHover = null, inspPin = null, inspRaf = 0;
+  const toHex = (c) => {
+    if (!c || c[3] < 0.02) return '';
+    const h = (v) => Math.round(v).toString(16).padStart(2, '0');
+    return '#' + h(c[0]) + h(c[1]) + h(c[2]) + (c[3] < 0.99 ? h(c[3] * 255) : '');
+  };
+  const pxVal = (s) => Math.round(parseFloat(s) || 0);
+  const short4 = (t, r, b, l) => (t === r && r === b && b === l ? `${t}px` : t === b && r === l ? `${t}px ${r}px` : `${t}px ${r}px ${b}px ${l}px`);
+  const tagLabel = (el) => {
+    let s = el.tagName.toLowerCase();
+    if (el.id) s += '#' + el.id;
+    else if (el.classList?.length) s += '.' + [...el.classList].slice(0, 2).join('.');
+    return s;
+  };
+  const ensureInspHost = () => {
+    if (inspHost?.isConnected) return;
+    inspHost = document.createElement('div');
+    inspHost.id = '__vm-insp-host';
+    inspHost.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;';
+    inspRoot = inspHost.attachShadow({ mode: 'open' });
+    inspRoot.innerHTML = `<style>
+      :host{all:initial}
+      .lay{position:fixed;inset:0;pointer-events:none;font:600 10px/1 system-ui,-apple-system,sans-serif}
+      .box{position:fixed;box-sizing:border-box;pointer-events:none}
+      .box.hov{border:1.5px solid #0a84ff;background:rgba(10,132,255,.09)}
+      .box.pin{border:1.5px solid #ff2d55;background:rgba(255,45,85,.08)}
+      .pad{position:fixed;background:rgba(52,199,89,.22);pointer-events:none}
+      .mar{position:fixed;background:rgba(255,159,10,.22);pointer-events:none}
+      .dim{position:fixed;padding:2px 6px;border-radius:4px;background:#0a84ff;color:#fff;font-size:10px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.28)}
+      .dim.pin{background:#ff2d55}
+      .ln{position:fixed;background:#ff2d55;pointer-events:none}
+      .ln.h{height:1px}
+      .ln.v{width:1px}
+      .gd{position:fixed;border:0;pointer-events:none}
+      .gd.h{height:0;border-top:1px dashed rgba(255,45,85,.45)}
+      .gd.v{width:0;border-left:1px dashed rgba(255,45,85,.45)}
+      .pill{position:fixed;transform:translate(-50%,-50%);padding:2px 5px;border-radius:4px;background:#ff2d55;color:#fff;font-size:10px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.28)}
+      .hud{position:fixed;left:8px;right:8px;padding:8px 10px;border-radius:10px;background:rgba(22,22,24,.92);color:#fff;backdrop-filter:blur(12px);box-shadow:0 6px 20px rgba(0,0,0,.32);font:500 11px/1.4 system-ui,-apple-system,sans-serif;pointer-events:none}
+      .hud.top{top:8px}
+      .hud.bot{bottom:72px}
+      .hh{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+      .htag{font-weight:700;color:#64d2ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .hsz{font-variant-numeric:tabular-nums;color:rgba(255,255,255,.72);white-space:nowrap}
+      .hrow{display:flex;flex-wrap:wrap;gap:6px 10px;color:rgba(255,255,255,.88);font-variant-numeric:tabular-nums}
+      .sw{display:inline-flex;align-items:center;gap:4px}
+      .sw i{width:9px;height:9px;border-radius:3px;border:1px solid rgba(255,255,255,.35);display:inline-block}
+      .hint{margin-top:4px;font-size:10px;color:rgba(255,255,255,.52)}
+    </style><div class="lay"></div>`;
+    document.documentElement.appendChild(inspHost);
+  };
+  const drawBox = (frag, el, cls) => {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const pt = pxVal(cs.paddingTop), pr = pxVal(cs.paddingRight), pb = pxVal(cs.paddingBottom), pl = pxVal(cs.paddingLeft);
+    const mt = pxVal(cs.marginTop), mr = pxVal(cs.marginRight), mb = pxVal(cs.marginBottom), ml = pxVal(cs.marginLeft);
+    const add = (c, x, y, w, h) => {
+      if (w <= 0 || h <= 0) return;
+      const d = document.createElement('div');
+      d.className = c;
+      d.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;`;
+      frag.appendChild(d);
+    };
+    if (cls === 'hov') {
+      // márgenes (naranja) y paddings (verde)
+      add('mar', r.left - ml, r.top - mt, r.width + ml + mr, mt);
+      add('mar', r.left - ml, r.bottom, r.width + ml + mr, mb);
+      add('mar', r.left - ml, r.top, ml, r.height);
+      add('mar', r.right, r.top, mr, r.height);
+      add('pad', r.left, r.top, r.width, pt);
+      add('pad', r.left, r.bottom - pb, r.width, pb);
+      add('pad', r.left, r.top + pt, pl, r.height - pt - pb);
+      add('pad', r.right - pr, r.top + pt, pr, r.height - pt - pb);
+    }
+    add('box ' + cls, r.left, r.top, r.width, r.height);
+    const dim = document.createElement('div');
+    dim.className = 'dim' + (cls === 'pin' ? ' pin' : '');
+    dim.textContent = `${Math.round(r.width)} × ${Math.round(r.height)}`;
+    const ty = r.top > 20 ? r.top - 18 : r.bottom + 4;
+    dim.style.cssText = `left:${Math.max(4, Math.min(innerWidth - 74, r.left))}px;top:${Math.max(4, Math.min(innerHeight - 18, ty))}px;`;
+    frag.appendChild(dim);
+    return { r, cs, pt, pr, pb, pl, mt, mr, mb, ml };
+  };
+  const drawMeasure = (frag, a, b) => {
+    const line = (horiz, x, y, len) => {
+      if (len < 1) return;
+      const l = document.createElement('div');
+      l.className = 'ln ' + (horiz ? 'h' : 'v');
+      l.style.cssText = horiz ? `left:${x}px;top:${y}px;width:${len}px;` : `left:${x}px;top:${y}px;height:${len}px;`;
+      frag.appendChild(l);
+      const p = document.createElement('div');
+      p.className = 'pill';
+      p.textContent = Math.round(len) + 'px';
+      p.style.cssText = horiz ? `left:${x + len / 2}px;top:${y}px;` : `left:${x}px;top:${y + len / 2}px;`;
+      frag.appendChild(p);
+    };
+    // si uno contiene al otro: distancias internas a los 4 bordes
+    const aInB = a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
+    const bInA = b.left >= a.left - 0.5 && b.right <= a.right + 0.5 && b.top >= a.top - 0.5 && b.bottom <= a.bottom + 0.5;
+    if (aInB || bInA) {
+      const inn = aInB ? a : b, out = aInB ? b : a;
+      const cx = inn.left + inn.width / 2, cy = inn.top + inn.height / 2;
+      line(false, cx, out.top, inn.top - out.top);
+      line(false, cx, inn.bottom, out.bottom - inn.bottom);
+      line(true, out.left, cy, inn.left - out.left);
+      line(true, inn.right, cy, out.right - inn.right);
+      return;
+    }
+    // elementos separados: hueco vertical y horizontal + guías punteadas
+    const cx = Math.max(a.left, b.left) < Math.min(a.right, b.right)
+      ? (Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2
+      : a.left + a.width / 2;
+    const cy = Math.max(a.top, b.top) < Math.min(a.bottom, b.bottom)
+      ? (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2
+      : a.top + a.height / 2;
+    if (b.top >= a.bottom) line(false, cx, a.bottom, b.top - a.bottom);
+    else if (a.top >= b.bottom) line(false, cx, b.bottom, a.top - b.bottom);
+    if (b.left >= a.right) line(true, a.right, cy, b.left - a.right);
+    else if (a.left >= b.right) line(true, b.right, cy, a.left - b.right);
+  };
+  const renderInsp = () => {
+    inspRaf = 0;
+    if (!inspOn || !inspRoot) return;
+    const lay = inspRoot.querySelector('.lay');
+    const frag = document.createDocumentFragment();
+    let pinInfo = null, hovInfo = null;
+    if (inspPin?.isConnected) pinInfo = drawBox(frag, inspPin, 'pin');
+    if (inspHover?.isConnected && inspHover !== inspPin) hovInfo = drawBox(frag, inspHover, 'hov');
+    if (pinInfo && hovInfo) drawMeasure(frag, pinInfo.r, hovInfo.r);
+
+    const focus = hovInfo || pinInfo;
+    const el = hovInfo ? inspHover : inspPin;
+    if (focus && el) {
+      const { r, cs, pt, pr, pb, pl, mt, mr, mb, ml } = focus;
+      const font = (cs.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim();
+      const fg = toHex(parseRgba(cs.color));
+      const bgHex = toHex(parseRgba(cs.backgroundColor));
+      const rad = pxVal(cs.borderRadius);
+      const hud = document.createElement('div');
+      hud.className = 'hud ' + (r.top + r.height / 2 > innerHeight * 0.55 ? 'top' : 'bot');
+      const parts = [];
+      parts.push(`<span>${font} · ${Math.round(parseFloat(cs.fontSize))}px / ${cs.fontWeight}</span>`);
+      if (fg) parts.push(`<span class="sw"><i style="background:${fg}"></i>${fg}</span>`);
+      if (bgHex) parts.push(`<span class="sw"><i style="background:${bgHex}"></i>bg ${bgHex}</span>`);
+      if (pt || pr || pb || pl) parts.push(`<span>pad ${short4(pt, pr, pb, pl)}</span>`);
+      if (mt || mr || mb || ml) parts.push(`<span>mar ${short4(mt, mr, mb, ml)}</span>`);
+      if (rad) parts.push(`<span>r ${rad}px</span>`);
+      hud.innerHTML = `<div class="hh"><span class="htag">${tagLabel(el)}</span><span class="hsz">${Math.round(r.width)} × ${Math.round(r.height)}</span></div><div class="hrow">${parts.join('')}</div><div class="hint">${inspPin ? 'Fijado · pasa por otro elemento para medir · C copiar CSS · Esc soltar' : 'Clic para fijar y medir distancias · C copiar CSS'}</div>`;
+      frag.appendChild(hud);
+    }
+    lay.replaceChildren(frag);
+  };
+  const queueInsp = () => { if (inspOn && !inspRaf) inspRaf = requestAnimationFrame(renderInsp); };
+  const inspMove = (e) => {
+    if (!inspOn) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    if (!el || el === document.documentElement || el === document.body || el.id === '__vm-insp-host' || el.id === '__vm-xray-host') return;
+    if (el !== inspHover) { inspHover = el; queueInsp(); }
+  };
+  const inspBlock = (e) => { if (inspOn) { e.preventDefault(); e.stopImmediatePropagation(); } };
+  const inspClick = (e) => {
+    if (!inspOn) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const el = inspHover || document.elementFromPoint(e.clientX, e.clientY);
+    if (!el || el === document.documentElement || el === document.body) return;
+    inspPin = inspPin === el ? null : el;
+    queueInsp();
+  };
+  const inspCopyCss = () => {
+    const el = inspPin || inspHover;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const lines = [
+      `/* ${tagLabel(el)} */`,
+      `width: ${Math.round(r.width)}px;`,
+      `height: ${Math.round(r.height)}px;`,
+      `font: ${cs.fontWeight} ${cs.fontSize}/${cs.lineHeight} ${cs.fontFamily};`,
+    ];
+    const fg = toHex(parseRgba(cs.color)), bgHex = toHex(parseRgba(cs.backgroundColor));
+    if (fg) lines.push(`color: ${fg};`);
+    if (bgHex) lines.push(`background: ${bgHex};`);
+    if (pxVal(cs.borderRadius)) lines.push(`border-radius: ${cs.borderRadius};`);
+    if (cs.padding && cs.padding !== '0px') lines.push(`padding: ${cs.padding};`);
+    send({ t: 'insp-css', css: lines.join('\n') });
+  };
+  const inspKey = (e) => {
+    if (!inspOn) return;
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); inspCopyCss(); }
+    else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (inspPin) { inspPin = null; queueInsp(); }
+      else send({ t: 'insp-off' });
+    }
+  };
+  const setInspect = (on) => {
+    if (inspOn === on) return;
+    inspOn = on;
+    if (on) {
+      ensureInspHost();
+      document.addEventListener('mousemove', inspMove, { capture: true, passive: true });
+      document.addEventListener('pointerdown', inspBlock, { capture: true });
+      document.addEventListener('mousedown', inspBlock, { capture: true });
+      document.addEventListener('click', inspClick, { capture: true });
+      document.addEventListener('keydown', inspKey, { capture: true });
+      addEventListener('scroll', queueInsp, { capture: true, passive: true });
+      addEventListener('resize', queueInsp, { passive: true });
+      queueInsp();
+    } else {
+      inspHover = inspPin = null;
+      document.removeEventListener('mousemove', inspMove, { capture: true });
+      document.removeEventListener('pointerdown', inspBlock, { capture: true });
+      document.removeEventListener('mousedown', inspBlock, { capture: true });
+      document.removeEventListener('click', inspClick, { capture: true });
+      document.removeEventListener('keydown', inspKey, { capture: true });
+      removeEventListener('scroll', queueInsp, { capture: true });
+      removeEventListener('resize', queueInsp);
+      inspHost?.remove();
+      inspHost = inspRoot = null;
+    }
+  };
+
+  /* ---------- captura de página completa (scroll stitch sin duplicar barras fijas) ---------- */
+  let fsState = null;
+  const fullshotPrep = () => {
+    const r = root();
+    const fixed = [];
+    for (const el of (document.body || document.documentElement).querySelectorAll('*')) {
+      if (el.id === '__vm-xray-host' || el.id === '__vm-insp-host') continue;
+      const pos = getComputedStyle(el).position;
+      if (pos === 'fixed' || pos === 'sticky') fixed.push({ el, vis: el.style.visibility });
+    }
+    fsState = { sy: r.scrollTop, fixed };
+    send({ t: 'fullshot-info', sh: Math.max(r.scrollHeight, innerHeight), ih: innerHeight, sw: innerWidth });
+  };
+  const fullshotStep = (y, hideFixed) => {
+    if (!fsState) return;
+    for (const f of fsState.fixed) f.el.style.visibility = hideFixed ? 'hidden' : f.vis;
+    root().scrollTo({ top: y, behavior: 'instant' });
+    requestAnimationFrame(() => requestAnimationFrame(() => send({ t: 'fullshot-ready', sy: root().scrollTop })));
+  };
+  const fullshotEnd = () => {
+    if (!fsState) return;
+    for (const f of fsState.fixed) f.el.style.visibility = f.vis;
+    root().scrollTo({ top: fsState.sy, behavior: 'instant' });
+    fsState = null;
+  };
+
   addEventListener('message', (e) => {
     if (e.source !== parent || e.origin !== parentOrigin) return;
     const m = e.data;
@@ -1282,7 +1534,7 @@
     else if (m.t === 'take-rec') { takeRec = !!m.on; if (!takeRec) clearTimeout(scEnd); }
     else if (m.t === 'take-hover') runTakeHover(m.step);
     else if (m.t === 'take-run') runTakeStep(m.step);
-    else if (m.t === 'take-end') { takePlaying = false; send({ t: 'ptr', out: true }); }
+    else if (m.t === 'take-end') { takePlaying = false; clearTimeout(tapTid); tapTid = 0; send({ t: 'ptr', out: true }); }
     else if (m.t === 'sync-in') syncIn = !!m.on;
     else if (m.t === 'sync-run') runTakeStep(m.step, { silent: true });
     else if (m.t === 'priv-pick') setPrivPick(!!m.on);
@@ -1290,6 +1542,11 @@
     else if (m.t === 'priv-undo') privUndo();
     else if (m.t === 'priv-clear') privClear();
     else if (m.t === 'xray') setXray(m.cfg, !!m.force);
+    else if (m.t === 'insp') setInspect(!!m.on);
+    else if (m.t === 'insp-copy') inspCopyCss();
+    else if (m.t === 'fullshot-prep') fullshotPrep();
+    else if (m.t === 'fullshot-step') fullshotStep(m.y, !!m.hideFixed);
+    else if (m.t === 'fullshot-end') fullshotEnd();
     else if (m.t === 'scroll' && c.syncScroll) {
       const r = root();
       const x = Math.round(m.x * Math.max(0, r.scrollWidth - innerWidth));

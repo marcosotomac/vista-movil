@@ -7,9 +7,11 @@ import { initAnnotate, setDrawing, toggleDrawing, isDrawing, rehost, undo as und
 import { BG_PRESETS, presetCss, getBgImage, setBgImage, renderBackground } from './recbg.js';
 import { parseFmp4, writeMp4, originOf, durationOf, videoTrackOf, decoderConfig, videoSamples } from './mp4.js';
 import { SPEED, detectIdle, segmentsOf, outDuration, needsRender, cutAround, addCut } from './timeline.js';
-import { initTakes, toggleTakes, onTakeEvent, takeFrameReady, isTakeRecording, isTakePlaying, stopTakeRec, stopTakePlay, runTakeForBatch } from './takes.js';
-import { initQaTools, toggleXrayPopover, togglePrivacy, setPrivPick, isPrivPicking, privUndo, onPrivCount, onXrayStats, qaFrameReady } from './xray.js';
+import { initTakes, toggleTakes, onTakeEvent, takeFrameReady, isTakeRecording, isTakePlaying, stopTakeRec, stopTakePlay, runTakeForBatch, getTakes, playTake } from './takes.js';
+import { initQaTools, toggleXrayPopover, togglePrivacy, setPrivPick, isPrivPicking, privUndo, onPrivCount, onXrayStats, qaFrameReady, toggleInspect, setInspectMode, isInspecting, inspectCopy, onActivePaneChange } from './xray.js';
 import { initBatch, openBatch, closeBatch, isBatchRunning, stopBatch } from './batch.js';
+import { initPalette, togglePalette, isPaletteOpen, closePalette } from './palette.js';
+import { initShotStudio, openShotStudio, closeShotStudio, isShotStudioOpen, undoShotAnn, copyShotFromKey } from './shot-studio.js';
 
 const ext = typeof chrome !== 'undefined' && !!chrome.runtime?.id;
 const MAJOR = chromeMajor();
@@ -441,6 +443,7 @@ async function changeDevice(p, id) {
     p.cw = p.L.sw; p.ch = p.L.sh; p.land = false;
   }
   p.deviceId = id;
+  if (p.select && p.select.value !== id) p.select.value = id;
   if (baseOf(p).fold && !prev.fold) p.posture = 'open';
   render(p);
   if (p === panes[0]) await syncRules();
@@ -614,6 +617,7 @@ function setActive(p) {
   active = p;
   if (panes.length > 1) p.el.classList.add('active');
   if (p.url && document.activeElement !== urlInput) urlInput.value = p.url;
+  onActivePaneChange();
 }
 
 /* ---------- redimensionar arrastrando ---------- */
@@ -808,7 +812,7 @@ addEventListener('message', (e) => {
     case 'theme': applyTheme(p, m.color, m.meta); break;
     case 'ptr':
       if (!touchesVisible()) break;
-      if (m.out) p.tdot.classList.remove('show', 'down');
+      if (m.out) hideDot(p);
       else moveDot(p, p.L.left + m.x, p.L.top + m.y, m.d);
       break;
     case 'kb': if (m.show) showKb(p, m); else hideKb(p); break;
@@ -821,6 +825,14 @@ addEventListener('message', (e) => {
       break;
     case 'priv-n': onPrivCount(p, m.n); break;
     case 'xray-stats': onXrayStats(p, m.stats); break;
+    case 'insp-css':
+      navigator.clipboard?.writeText(m.css).then(() => toast('CSS copiado al portapapeles')).catch(() => toast('No se pudo copiar el CSS'));
+      break;
+    case 'insp-off': setInspectMode(false); break;
+    case 'fullshot-info':
+    case 'fullshot-ready':
+      if (fsWaiter && fsWaiter.pane === p && fsWaiter.type === m.t) { const fn = fsWaiter.resolve; fsWaiter = null; fn(m); }
+      break;
     case 'kd': logAct(); if (rec?.worker && rec.opts.keys && (rec.spec.kind === 'all' || p === rec.spec.pane)) keyHud.push(m.kind, m.k); break;
     case 'sy': overlayScroll(p, m); break;
     case 'scroll':
@@ -871,18 +883,20 @@ async function capturePane(p, withFrame) {
   try {
     const dataUrl = await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'png' });
     const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
-    const k = img.width / innerWidth;
-    const r = target.getBoundingClientRect();
-    const sr = stage.getBoundingClientRect();
-    const x = Math.max(r.left, sr.left), y = Math.max(r.top, sr.top);
-    const w = Math.min(r.right, sr.right) - x, h = Math.min(r.bottom, sr.bottom) - y;
-    const cv = new OffscreenCanvas(Math.round(w * k), Math.round(h * k));
-    const ctx = cv.getContext('2d');
-    const rad = (target === p.device ? p.radius : 0) * p.scale * k;
-    if (rad) { ctx.beginPath(); ctx.roundRect(0, 0, cv.width, cv.height, rad); ctx.clip(); }
-    ctx.drawImage(img, x * k, y * k, w * k, h * k, 0, 0, cv.width, cv.height);
-    blob = await cv.convertToBlob({ type: 'image/png' });
-    if (w < r.width - 1 || h < r.height - 1) toast('El dispositivo no cabe completo: baja el zoom para capturarlo entero');
+    try {
+      const k = img.width / innerWidth;
+      const r = target.getBoundingClientRect();
+      const sr = stage.getBoundingClientRect();
+      const x = Math.max(r.left, sr.left), y = Math.max(r.top, sr.top);
+      const w = Math.min(r.right, sr.right) - x, h = Math.min(r.bottom, sr.bottom) - y;
+      const cv = new OffscreenCanvas(Math.round(w * k), Math.round(h * k));
+      const ctx = cv.getContext('2d');
+      const rad = (target === p.device ? p.radius : 0) * p.scale * k;
+      if (rad) { ctx.beginPath(); ctx.roundRect(0, 0, cv.width, cv.height, rad); ctx.clip(); }
+      ctx.drawImage(img, x * k, y * k, w * k, h * k, 0, 0, cv.width, cv.height);
+      blob = await cv.convertToBlob({ type: 'image/png' });
+      if (w < r.width - 1 || h < r.height - 1) toast('El dispositivo no cabe completo: baja el zoom para capturarlo entero');
+    } finally { img.close(); }
   } catch (err) {
     toast('No se pudo capturar: ' + (err?.message || err));
   } finally {
@@ -915,6 +929,101 @@ async function shoot(p, withFrame, copy) {
     } catch { download(blob, fileName(p.deviceId)); toast('No se pudo copiar, se descargó'); }
   } else {
     download(blob, fileName(p.deviceId));
+  }
+}
+
+async function openCaptureStudio(p, withFrame = true) {
+  const blob = await capturePane(p, withFrame);
+  if (!blob) return;
+  const bmp = await createImageBitmap(blob);
+  openShotStudio({ bmp, name: fileName(p.deviceId + '-estudio'), hasFrame: withFrame && S.frame, isFullPage: false });
+}
+
+let fsWaiter = null;
+function waitFsMsg(pane, type, ms = 3500) {
+  return new Promise((resolve, reject) => {
+    const tid = setTimeout(() => { if (fsWaiter?.pane === pane) fsWaiter = null; reject(new Error('Tiempo agotado')); }, ms);
+    fsWaiter = { pane, type, resolve: (m) => { clearTimeout(tid); resolve(m); } };
+  });
+}
+
+let fullShotBusy = false;
+async function captureFullPage(p) {
+  if (!ext) { toast('Las capturas funcionan dentro de la extensión'); return; }
+  if (!p?.url || fullShotBusy) return;
+  fullShotBusy = true;
+  closePopovers();
+  const maxS = Math.min(1, (stage.clientHeight - 24) / p.H, (stage.clientWidth - 24) / p.W);
+  const boosted = maxS > p.scale + 0.01;
+  if (boosted) { p.frozenScale = maxS; applyScale(p); }
+  document.body.classList.add('capturing', 'fullshot');
+  p.screen.scrollIntoView({ block: 'center', inline: 'center' });
+  await nextFrame();
+  if (boosted) await wait(120);
+
+  const captureSlice = async () => {
+    const dataUrl = await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'png' });
+    const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    const k = img.width / innerWidth;
+    const r = p.iframe.getBoundingClientRect();
+    const sr = stage.getBoundingClientRect();
+    const x = Math.max(r.left, sr.left), y = Math.max(r.top, sr.top);
+    const w = Math.min(r.right, sr.right) - x, h = Math.min(r.bottom, sr.bottom) - y;
+    const cv = new OffscreenCanvas(Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k)));
+    cv.getContext('2d').drawImage(img, x * k, y * k, w * k, h * k, 0, 0, cv.width, cv.height);
+    img.close();
+    const pxPerCss = (r.width * k) / Math.max(1, p.L.vw);
+    const visCssH = Math.max(80, Math.floor((h * k) / pxPerCss));
+    return { cv, pxPerCss, visCssH };
+  };
+
+  let prepped = false;
+  try {
+    const infoP = waitFsMsg(p, 'fullshot-info');
+    p.iframe.contentWindow.postMessage({ __vm: 1, t: 'fullshot-prep' }, '*');
+    const info = await infoP;
+    prepped = true;
+    const ih = Math.max(1, info.ih);
+    const totalH = Math.min(info.sh, ih * 10, 9000);
+
+    const ready0 = waitFsMsg(p, 'fullshot-ready');
+    p.iframe.contentWindow.postMessage({ __vm: 1, t: 'fullshot-step', y: 0, hideFixed: false }, '*');
+    await ready0;
+    const first = await captureSlice();
+    const pxPerCss = first.pxPerCss;
+    const stepCss = Math.min(ih, first.visCssH);
+    const steps = Math.max(1, Math.ceil(totalH / stepCss));
+    const outW = first.cv.width;
+    const outH = Math.max(first.cv.height, Math.round(totalH * pxPerCss));
+    const stitched = new OffscreenCanvas(outW, outH);
+    const g = stitched.getContext('2d');
+    g.drawImage(first.cv, 0, 0);
+    let covered = stepCss;
+
+    for (let i = 1; i < steps && covered < totalH; i++) {
+      toast(`Capturando página ${i + 1}/${steps}…`, 1500);
+      await wait(560); // respeta el límite de captureVisibleTab (2/s)
+      const readyN = waitFsMsg(p, 'fullshot-ready');
+      p.iframe.contentWindow.postMessage({ __vm: 1, t: 'fullshot-step', y: covered, hideFixed: true }, '*');
+      const { sy } = await readyN;
+      const sl = await captureSlice();
+      const overlapCss = Math.max(0, covered - sy);
+      const srcY = Math.round(overlapCss * pxPerCss);
+      const srcH = Math.min(sl.cv.height - srcY, outH - Math.round(covered * pxPerCss));
+      if (srcH > 0) g.drawImage(sl.cv, 0, srcY, sl.cv.width, srcH, 0, Math.round(covered * pxPerCss), outW, srcH);
+      covered = sy + stepCss;
+      if (sy + ih >= info.sh - 1) break;
+    }
+
+    const bmp = stitched.transferToImageBitmap();
+    openShotStudio({ bmp, name: fileName(p.deviceId + '-completa'), hasFrame: false, isFullPage: true });
+  } catch (err) {
+    toast('No se pudo capturar la página completa: ' + (err?.message || err));
+  } finally {
+    if (prepped) p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'fullshot-end' }, '*');
+    document.body.classList.remove('capturing', 'fullshot');
+    if (boosted) { p.frozenScale = 0; applyScale(p); }
+    fullShotBusy = false;
   }
 }
 
@@ -967,6 +1076,7 @@ async function shootAll(copy = false) {
     ctx.fillStyle = dark ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.45)';
     ctx.fillText(`${p.L.vw} × ${p.L.vh}`, cx, pad + H0 + fs * 3.05);
     x += bmp.width + gap;
+    bmp.close();
   }
   const blob = await cv.convertToBlob({ type: 'image/png' });
   if (copy) {
@@ -984,21 +1094,64 @@ function setPointerTracking() {
   const on = touchesVisible();
   for (const p of panes) {
     p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'ptr', on }, '*');
-    if (!on) p.tdot.classList.remove('show', 'down');
+    if (!on) hideDot(p);
   }
 }
 
+function hideDot(p) {
+  if (p.dot) { cancelAnimationFrame(p.dot.raf); p.dot.raf = 0; p.dot.on = false; p.dot.down = false; }
+  p.tdot.classList.remove('show', 'down');
+}
+
+function spawnRipple(p, x, y) {
+  const r = document.createElement('i');
+  r.className = 'tripple';
+  r.style.setProperty('--rx', `${x.toFixed(1)}px`);
+  r.style.setProperty('--ry', `${y.toFixed(1)}px`);
+  p.screen.appendChild(r);
+  const done = () => r.remove();
+  r.addEventListener('animationend', done, { once: true });
+  setTimeout(done, 520);
+}
+
+// Punto táctil suavizado con resorte críticamente amortiguado + onda expansiva al tocar
 function moveDot(p, x, y, down) {
   if (rec) { feedFocus(p, x, y, down); logAct(); }
-  p.tdot.style.transform = `translate3d(${x}px,${y}px,0)`;
+  const d = (p.dot ||= { x, y, vx: 0, vy: 0, tx: x, ty: y, on: false, down: false, raf: 0, t: 0 });
+  if (!d.on) {
+    d.x = d.tx = x; d.y = d.ty = y; d.vx = d.vy = 0; d.on = true;
+    p.tdot.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
+  } else {
+    d.tx = x; d.ty = y;
+    if (!d.raf) {
+      d.t = performance.now();
+      const tick = (now) => {
+        if (!d.on) { d.raf = 0; return; }
+        const dt = Math.min(1 / 30, Math.max(0.001, (now - d.t) / 1000));
+        d.t = now;
+        const w = 32; // resorte ágil: elimina temblor del mouse sin lag perceptible
+        const ax = w * w * (d.tx - d.x) - 2 * w * d.vx;
+        const ay = w * w * (d.ty - d.y) - 2 * w * d.vy;
+        d.vx += ax * dt; d.vy += ay * dt;
+        d.x += d.vx * dt; d.y += d.vy * dt;
+        const settled = Math.hypot(d.tx - d.x, d.ty - d.y) < 0.25 && Math.hypot(d.vx, d.vy) < 2;
+        if (settled) { d.x = d.tx; d.y = d.ty; d.vx = d.vy = 0; d.raf = 0; }
+        else d.raf = requestAnimationFrame(tick);
+        p.tdot.style.transform = `translate3d(${d.x.toFixed(1)}px,${d.y.toFixed(1)}px,0)`;
+      };
+      d.raf = requestAnimationFrame(tick);
+    }
+  }
+  if (down && !d.down) spawnRipple(p, x, y);
+  d.down = !!down;
   p.tdot.classList.add('show');
-  p.tdot.classList.toggle('down', down);
+  p.tdot.classList.toggle('down', !!down);
 }
 
 // Toques sobre el teclado en pantalla (fuera del iframe)
 function screenPointer(p, e) {
   if (!touchesVisible() || e.target === p.iframe) return;
-  if (e.type === 'pointerleave') { p.tdot.classList.remove('show', 'down'); return; }
+  if (e.type === 'pointerleave') { hideDot(p); return; }
   const r = p.screen.getBoundingClientRect();
   moveDot(p, (e.clientX - r.left) / p.scale, (e.clientY - r.top) / p.scale, (e.buttons & 1) === 1);
 }
@@ -1100,7 +1253,7 @@ function recTarget(spec) {
 // Un solo inicio a la vez: mientras el selector de captura está abierto, otro clic o la V no abren otro
 let recStarting = false;
 async function startRecording(spec) {
-  if (rec || recStarting) { spec.onCancelled?.(); return; }
+  if (rec || recStarting || isBatchRunning()) { spec.onCancelled?.(); return; }
   recStarting = true;
   try { await beginRecording(spec); }
   catch (err) {
@@ -1533,100 +1686,106 @@ async function finishRecording(chunks, type, meta = {}) {
 
 // Graba una variante del lote reutilizando la pista maestra (clonada) sin abrir el editor
 async function recordBatchVariant({ stream, pane, take, fileName: outName }) {
+  if (rec || recStarting) return false;
   const o = recOpts();
   const kind = o.kind === 'screen' ? 'screen' : 'device';
   const spec = { kind, pane, opts: o };
   const bare = kind === 'screen' ? pane : null;
   const prevFrozen = bare?.frozenScale || 0;
-  if (bare) { bare.frozenScale = bare.scale; bare.bare = true; render(bare); }
   const target = recTarget(spec);
   const track = stream.getVideoTracks()[0].clone();
-  const wrapStream = new MediaStream([track]);
-  const fmt = canCompose ? FORMATS[o.format] : null;
-  const tilt = fmt ? (+o.tilt || 0) : 0;
-  rec = {
-    spec, opts: o, target, stream: wrapStream, track, media: null, prevFrozen, fmt, size: null, box: null,
-    margin: fmt ? (tilt ? 0.84 : 0.9) : 1,
-    worker: null, gen: null, audioCtx: null,
-    bubble: { x: 0.84, y: 0.86, d: 0.24, on: false },
-    mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null,
-    marks: [], acts: [],
-  };
-  const recBg = S.bg || getComputedStyle(document.body).backgroundColor;
-  rec.bgColor = recBg;
-  target.style.setProperty('--rec-bg', recBg);
-  target.classList.add('rec-target');
-  const cropScreen = bare && canCompose;
-  const cropDevice = tilt > 0 && kind === 'device' && canCompose;
-  if (bare && !cropScreen) target.classList.add('rec-tight');
-  rec.view = cropScreen ? bare.screen : cropDevice ? pane.device : target;
-
-  await nextFrame();
-  let captured = false;
-  try { if (window.RestrictionTarget && track.restrictTo) { await track.restrictTo(await RestrictionTarget.fromElement(target)); captured = true; } } catch {}
-  if (!captured) {
-    try { if (window.CropTarget && track.cropTo) await track.cropTo(await CropTarget.fromElement(target)); } catch {}
-  }
-
-  let videoTrack = track;
-  if (canCompose) {
-    const proc = new MediaStreamTrackProcessor({ track });
-    const gen = new MediaStreamTrackGenerator({ kind: 'video' });
-    const bgKind = effectiveBg(o, kind);
-    if (fmt && bgKind !== 'auto' && bgKind !== 'blur') rec.bgArt = await renderBackground(bgKind, fmt[0], fmt[1]).catch(() => null);
-    if (!rec) return false;
-    const worker = new Worker('rec-worker.js');
-    rec.worker = worker;
-    rec.gen = gen;
-    placeRecUi(true);
-    worker.onmessage = (e) => { if (e.data.type === 'size' && rec) { rec.size = [e.data.W, e.data.H]; placeRecUi(); } };
-    const tr = target.getBoundingClientRect(), vr = rec.view.getBoundingClientRect();
-    const crop = rec.view === target ? null
-      : { x: (vr.left - tr.left) / tr.width, y: (vr.top - tr.top) / tr.height, w: vr.width / tr.width, h: vr.height / tr.height };
-    const devRad = cropDevice ? (parseFloat(getComputedStyle(pane.device).borderRadius) || 44) / Math.max(1, pane.device.offsetWidth) : 0;
-    worker.postMessage({
-      type: 'init', src: proc.readable, crop, out: gen.writable, cam: null,
-      W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, tilt, margin: rec.margin,
-      round: fmt && kind === 'screen' ? 0.085 : cropDevice ? devRad : 0, bubble: rec.bubble,
-      bgImg: rec.bgArt?.bitmap || null, blur: bgKind === 'blur',
-    }, [proc.readable, gen.writable, ...(rec.bgArt ? [rec.bgArt.bitmap] : [])]);
-    videoTrack = gen;
-  }
-  setPointerTracking();
-  await wait(250);
-  if (!rec) return false;
-
-  const types = canCompose
-    ? ['video/mp4;codecs=avc1.640033,mp4a.40.2', 'video/mp4;codecs=avc1.640033', 'video/webm;codecs=vp9,opus', 'video/webm']
-    : ['video/mp4;codecs=avc3.640033,mp4a.40.2', 'video/mp4;codecs=avc3.640033', 'video/webm;codecs=vp9,opus', 'video/webm'];
-  const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-  const r = target.getBoundingClientRect();
-  const px = fmt ? fmt[0] * fmt[1] : r.width * r.height * devicePixelRatio * devicePixelRatio;
-  const videoBitsPerSecond = Math.round(Math.min(25e6, Math.max(8e6, px * 60 * 0.12)));
-  const mr = new MediaRecorder(new MediaStream([videoTrack]), { mimeType, videoBitsPerSecond });
-  const chunks = [];
-  mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-  const stoppedP = new Promise((res) => { mr.onstop = res; });
-  mr.start(500);
-  rec.mr = mr;
-  rec.t0 = performance.now();
-
-  const ok = await runTakeForBatch(take, pane, { reset: true });
-  if (mr.state !== 'inactive') mr.stop();
-  await stoppedP;
-  cleanupRecording();
-  if (!ok || !chunks.length) return false;
-
-  const type = mr.mimeType || mimeType || 'video/webm';
-  const raw = new Blob(chunks, { type });
-  if (!type.includes('mp4')) { download(raw, outName.replace(/\.mp4$/, '.webm')); return true; }
   try {
-    const parsed = parseFmp4(await raw.arrayBuffer());
-    download(new Blob([writeMp4(parsed)], { type: 'video/mp4' }), outName);
-  } catch {
-    download(raw, outName);
+    if (bare) { bare.frozenScale = bare.scale; bare.bare = true; render(bare); }
+    const wrapStream = new MediaStream([track]);
+    const fmt = canCompose ? FORMATS[o.format] : null;
+    const tilt = fmt ? (+o.tilt || 0) : 0;
+    rec = {
+      spec, opts: o, target, stream: wrapStream, track, media: null, prevFrozen, fmt, size: null, box: null,
+      margin: fmt ? (tilt ? 0.84 : 0.9) : 1,
+      worker: null, gen: null, audioCtx: null,
+      bubble: { x: 0.84, y: 0.86, d: 0.24, on: false },
+      mr: null, elapsed: 0, t0: 0, paused: false, timer: 0, cancelled: false, cancelCountdown: null,
+      marks: [], acts: [],
+    };
+    const recBg = S.bg || getComputedStyle(document.body).backgroundColor;
+    rec.bgColor = recBg;
+    target.style.setProperty('--rec-bg', recBg);
+    target.classList.add('rec-target');
+    const cropScreen = bare && canCompose;
+    const cropDevice = tilt > 0 && kind === 'device' && canCompose;
+    if (bare && !cropScreen) target.classList.add('rec-tight');
+    rec.view = cropScreen ? bare.screen : cropDevice ? pane.device : target;
+
+    await nextFrame();
+    let captured = false;
+    try { if (window.RestrictionTarget && track.restrictTo) { await track.restrictTo(await RestrictionTarget.fromElement(target)); captured = true; } } catch {}
+    if (!captured) {
+      try { if (window.CropTarget && track.cropTo) await track.cropTo(await CropTarget.fromElement(target)); } catch {}
+    }
+
+    let videoTrack = track;
+    if (canCompose) {
+      const proc = new MediaStreamTrackProcessor({ track });
+      const gen = new MediaStreamTrackGenerator({ kind: 'video' });
+      const bgKind = effectiveBg(o, kind);
+      if (fmt && bgKind !== 'auto' && bgKind !== 'blur') rec.bgArt = await renderBackground(bgKind, fmt[0], fmt[1]).catch(() => null);
+      if (!rec) return false;
+      const worker = new Worker('rec-worker.js');
+      rec.worker = worker;
+      rec.gen = gen;
+      placeRecUi(true);
+      worker.onmessage = (e) => { if (e.data.type === 'size' && rec) { rec.size = [e.data.W, e.data.H]; placeRecUi(); } };
+      const tr = target.getBoundingClientRect(), vr = rec.view.getBoundingClientRect();
+      const crop = rec.view === target ? null
+        : { x: (vr.left - tr.left) / tr.width, y: (vr.top - tr.top) / tr.height, w: vr.width / tr.width, h: vr.height / tr.height };
+      const devRad = cropDevice ? (parseFloat(getComputedStyle(pane.device).borderRadius) || 44) / Math.max(1, pane.device.offsetWidth) : 0;
+      worker.postMessage({
+        type: 'init', src: proc.readable, crop, out: gen.writable, cam: null,
+        W: fmt?.[0] || 0, H: fmt?.[1] || 0, bg: recBg, zoom: +o.zoom, tilt, margin: rec.margin,
+        round: fmt && kind === 'screen' ? 0.085 : cropDevice ? devRad : 0, bubble: rec.bubble,
+        bgImg: rec.bgArt?.bitmap || null, blur: bgKind === 'blur',
+      }, [proc.readable, gen.writable, ...(rec.bgArt ? [rec.bgArt.bitmap] : [])]);
+      videoTrack = gen;
+    }
+    setPointerTracking();
+    await wait(250);
+    if (!rec) return false;
+
+    const types = canCompose
+      ? ['video/mp4;codecs=avc1.640033,mp4a.40.2', 'video/mp4;codecs=avc1.640033', 'video/webm;codecs=vp9,opus', 'video/webm']
+      : ['video/mp4;codecs=avc3.640033,mp4a.40.2', 'video/mp4;codecs=avc3.640033', 'video/webm;codecs=vp9,opus', 'video/webm'];
+    const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    const r = target.getBoundingClientRect();
+    const px = fmt ? fmt[0] * fmt[1] : r.width * r.height * devicePixelRatio * devicePixelRatio;
+    const videoBitsPerSecond = Math.round(Math.min(25e6, Math.max(8e6, px * 60 * 0.12)));
+    const mr = new MediaRecorder(new MediaStream([videoTrack]), { mimeType, videoBitsPerSecond });
+    const chunks = [];
+    mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    const stoppedP = new Promise((res) => { mr.onstop = res; });
+    mr.start(500);
+    rec.mr = mr;
+    rec.t0 = performance.now();
+
+    const ok = await runTakeForBatch(take, pane, { reset: true });
+    if (mr.state !== 'inactive') mr.stop();
+    await stoppedP;
+    cleanupRecording();
+    if (!ok || !chunks.length) return false;
+
+    const type = mr.mimeType || mimeType || 'video/webm';
+    const raw = new Blob(chunks, { type });
+    if (!type.includes('mp4')) { download(raw, outName.replace(/\.mp4$/, '.webm')); return true; }
+    try {
+      const parsed = parseFmp4(await raw.arrayBuffer());
+      download(new Blob([writeMp4(parsed)], { type: 'video/mp4' }), outName);
+    } catch {
+      download(raw, outName);
+    }
+    return true;
+  } finally {
+    if (rec) cleanupRecording();
+    else track.stop();
   }
-  return true;
 }
 
 function updateRecUi() {
@@ -1946,10 +2105,12 @@ function editedUrl() {
 }
 
 function stopRender() {
+  const cancel = ed.renderJob?.cancel;
   ed.renderWorker?.terminate();
   ed.renderWorker = null;
   ed.renderJob = null;
   ed.renderBusy = false;
+  cancel?.();
 }
 
 function ensureRendered(onProgress) {
@@ -1966,12 +2127,18 @@ function ensureRendered(onProgress) {
   const w = new Worker('render-worker.js', { type: 'module' });
   ed.renderWorker = w;
   ed.renderBusy = true;
+  let cancelFn = null;
   const promise = new Promise((resolve, reject) => {
+    let settled = false;
+    cancelFn = () => { if (!settled) { settled = true; reject(new Error('Cancelado')); } };
     const finish = (err, done) => {
-      if (ed.renderWorker !== w) { reject(new Error('Cancelado')); return; }
-      ed.renderWorker = null;
-      ed.renderJob = null;
-      ed.renderBusy = false;
+      if (settled) return;
+      settled = true;
+      if (ed.renderWorker === w) {
+        ed.renderWorker = null;
+        ed.renderJob = null;
+        ed.renderBusy = false;
+      }
       w.terminate();
       if (err || token !== ed.token) { reject(new Error(err || 'Cancelado')); return; }
       const blob = new Blob([done.mp4], { type: 'video/mp4' });
@@ -1988,7 +2155,7 @@ function ensureRendered(onProgress) {
     const copy = ed.parsed.buffer.slice(0);
     w.postMessage({ buffer: copy, tracks: ed.parsed.tracks, origin: originOf(ed.parsed), segments: segs }, [copy]);
   });
-  ed.renderJob = { key, promise, listeners };
+  ed.renderJob = { key, promise, listeners, cancel: cancelFn };
   return promise;
 }
 
@@ -2306,6 +2473,9 @@ async function openPrecise(p) {
 function shotMenu(p, anchor) {
   setActive(p);
   showMenu(anchor, [
+    { text: 'Editar en Estudio…', run: () => openCaptureStudio(p, true) },
+    { text: 'Página completa (scroll)…', run: () => captureFullPage(p) },
+    '-',
     { text: 'Descargar con marco', run: () => shoot(p, true, false) },
     { text: 'Descargar solo pantalla', run: () => shoot(p, false, false) },
     '-',
@@ -2509,6 +2679,14 @@ async function applyPreset(ids) {
 
 addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); togglePalette(); return; }
+  if (isPaletteOpen()) return;
+  if (isShotStudioOpen()) {
+    if (e.key === 'Escape') { e.preventDefault(); closeShotStudio(); return; }
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); undoShotAnn(); return; }
+    if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); copyShotFromKey(); return; }
+    return;
+  }
   if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); urlInput.focus(); return; }
   if ((mod && e.key.toLowerCase() === 'r') || e.key === 'F5') { e.preventDefault(); reloadAll(); return; }
   const typing = e.target.closest('input, select, textarea');
@@ -2529,6 +2707,10 @@ addEventListener('keydown', (e) => {
   if (isPrivPicking()) {
     if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); privUndo(); return; }
     if (e.key === 'Escape' && [...$$('.popover')].every((x) => x.hidden)) { e.preventDefault(); setPrivPick(false); return; }
+  }
+  if (isInspecting()) {
+    if (!mod && !e.altKey && !typing && e.key.toLowerCase() === 'c') { e.preventDefault(); inspectCopy(); return; }
+    if (e.key === 'Escape' && [...$$('.popover')].every((x) => x.hidden)) { e.preventDefault(); setInspectMode(false); return; }
   }
   if (e.key === 'Escape') {
     if (!$('#batchmodal').hidden) { closeBatch(); return; }
@@ -2554,11 +2736,74 @@ addEventListener('keydown', (e) => {
     case 'a': toggleDrawing(); break;
     case 'b': togglePrivacy(); break;
     case 'x': toggleXrayPopover(); break;
+    case 'i': toggleInspect(); break;
     case 'o': if (!toggleOverlay(p)) toast('Este dispositivo no tiene capa de diseño'); break;
     case 'n': addDevice(); break;
     case '0': S.zoom = 'fit'; reflectSettings(); panes.forEach(applyScale); save(); break;
   }
 });
+
+function buildPaletteItems() {
+  const p = active || panes[0];
+  const ro = recOpts();
+  const out = [];
+  const add = (group, title, run, extra = {}) => out.push({ group, title, run, ...extra });
+
+  // Acciones rápidas
+  add('Acciones', rec ? 'Detener grabación de video' : 'Grabar video…', () => (rec ? stopRecording() : recMenu($('#recbtn'))), { icon: '#i-record', kbd: 'V' });
+  add('Acciones', 'Abrir Estudio de capturas', () => p && openCaptureStudio(p, true), { icon: '#i-camera', sub: 'Fondos, pines ①②③, flechas y blur' });
+  add('Acciones', 'Capturar página completa (scroll)', () => p && captureFullPage(p), { icon: '#i-camera', sub: 'Cose el scroll ocultando barras fijas' });
+  add('Acciones', 'Capturar todos en una lámina', () => shootAll(false), { icon: '#i-grid' });
+  add('Acciones', 'Inspector de medidas y tipografía (Figma)', () => toggleInspect(), { icon: '#i-ruler', kbd: 'I', active: isInspecting() });
+  add('Acciones', 'Rayos X de UX móvil', () => toggleXrayPopover(), { icon: '#i-xray', kbd: 'X', sub: 'Táctil, overflow, contraste WCAG, pulgar' });
+  add('Acciones', 'Modo privacidad (censurar datos)', () => togglePrivacy(), { icon: '#i-eyeoff', kbd: 'B', active: isPrivPicking() });
+  add('Acciones', 'Dibujar sobre la pantalla', () => toggleDrawing(), { icon: '#i-pen', kbd: 'A', active: isDrawing() });
+  add('Acciones', 'Tomas repetibles', () => toggleTakes(), { icon: '#i-repeat', kbd: 'T' });
+  add('Acciones', 'Alternar capa de diseño', () => p && (toggleOverlay(p) || toast('Este dispositivo no tiene capa de diseño')), { icon: '#i-layers', kbd: 'O' });
+  add('Acciones', 'Rotar dispositivo', () => p && rotate(p), { icon: '#i-rotate', kbd: 'R' });
+  if (p && baseOf(p).fold) add('Acciones', p.posture === 'closed' ? 'Abrir plegable' : 'Cerrar plegable', () => setPosture(p, p.posture === 'closed' ? 'open' : 'closed'), { icon: '#i-fold', kbd: 'D' });
+  add('Acciones', 'Modo presentación', () => togglePresent(), { icon: '#i-present', kbd: 'P', active: document.body.classList.contains('present') });
+  add('Acciones', 'Abrir en modo preciso (CDP)', () => p && openPrecise(p), { icon: '#i-target' });
+  add('Acciones', 'Agregar otro dispositivo', () => addDevice(), { icon: '#i-plus', kbd: 'N' });
+  add('Acciones', 'Recargar todos los dispositivos', () => reloadAll(), { icon: '#i-reload', kbd: '⌘R' });
+  if (ext) add('Acciones', 'Recargar extensión Vista Móvil', () => chrome.runtime.reload(), { icon: '#i-reload', sub: 'Aplica cambios de código al instante' });
+
+  // Tomas guardadas
+  for (const tk of getTakes()) {
+    add('Tomas', `Reproducir: ${tk.name}`, () => playTake(tk, false), { icon: '#i-play', sub: `${(tk.dur / 1000).toFixed(1)} s` });
+    add('Tomas', `Grabar video de: ${tk.name}`, () => playTake(tk, true), { icon: '#i-record', sub: 'Automático' });
+    add('Tomas', `Grabar lote de: ${tk.name}`, () => openBatch(tk), { icon: '#i-grid', sub: 'Multi-dispositivo / idioma' });
+  }
+
+  // Ajustes rápidos de estudio y entorno
+  add('Entorno', 'Interfaz clara', () => setSetting('theme', 'light'), { active: S.theme === 'light', keys: 'tema light' });
+  add('Entorno', 'Interfaz oscura', () => setSetting('theme', 'dark'), { active: S.theme === 'dark', keys: 'tema dark' });
+  add('Entorno', 'Interfaz del sistema', () => setSetting('theme', 'auto'), { active: S.theme === 'auto', keys: 'tema auto' });
+  add('Entorno', 'Sincronizar interacciones entre dispositivos', () => setSetting('syncInput', !S.syncInput), { active: S.syncInput, keys: 'sync clics escritura' });
+  add('Entorno', 'Sincronizar scroll entre dispositivos', () => setSetting('syncScroll', !S.syncScroll), { active: S.syncScroll, keys: 'sync' });
+  add('Entorno', 'Mostrar / ocultar marco del teléfono', () => setSetting('frame', !S.frame), { active: S.frame, kbd: 'F' });
+  for (const [v, lbl] of [['0', 'No'], ['1', 'Suave'], ['2', 'Dinámica']]) {
+    add('Grabación', `Perspectiva 3D: ${lbl}`, () => { S.rec = { ...recOpts(), tilt: v }; save(); reflectRecSetup(); toast(`Perspectiva 3D: ${lbl}`); }, { active: String(ro.tilt) === v, keys: '3d tilt' });
+  }
+  for (const [v, lbl] of [['es-PE', 'Español (Perú)'], ['en-US', 'Inglés (EE. UU.)'], ['pt-BR', 'Portugués (Brasil)'], ['ja-JP', 'Japonés'], ['', 'Idioma del navegador']]) {
+    add('Entorno', `Idioma: ${lbl}`, () => setSetting('lang', v), { active: S.lang === v, keys: 'lang language' });
+  }
+  for (const [v, lbl] of [['none', 'Normal'], ['protanopia', 'Protanopia'], ['deuteranopia', 'Deuteranopia'], ['tritanopia', 'Tritanopia'], ['achromatopsia', 'Acromatopsia'], ['blurredVision', 'Visión borrosa']]) {
+    add('Visión', `Simular visión: ${lbl}`, () => setSetting('vision', v), { active: (S.vision || 'none') === v, keys: 'daltonismo accesibilidad' });
+  }
+
+  // Combinaciones (presets)
+  for (const pr of PRESETS) {
+    add('Combinaciones', pr.name, () => applyPreset(pr.devices), { icon: '#i-grid', keys: 'preset layout' });
+  }
+
+  // Dispositivos (cambia el dispositivo activo)
+  for (const d of [...DEVICES, ...(S.myDevices || [])]) {
+    if (d.id === 'custom') continue;
+    add('Dispositivos', d.name, () => p && changeDevice(p, d.id), { sub: `${d.w} × ${d.h}`, active: p?.deviceId === d.id, keys: d.group });
+  }
+  return out;
+}
 
 /* ---------- inicio ---------- */
 
@@ -2583,11 +2828,17 @@ new ResizeObserver(relayout).observe(stage);
   $('#drawbtn').addEventListener('click', toggleDrawing);
   initOverlay({ panes: () => panes, frameOf: (p) => p.iframe?.contentWindow, modeFull: () => S.mode === 'full' });
   initQaTools({ panes: () => panes, activePane: () => active || panes[0] });
+  initShotStudio();
+  initPalette({
+    onOpen: () => closePopovers(),
+    buildItems: () => buildPaletteItems(),
+  });
   initBatch({
     activePane: () => active || panes[0],
     deviceById: (id) => byId.get(ALIASES[id] || id) || myMap.get(id),
     currentTheme: () => S.theme,
     currentLang: () => S.lang,
+    isRecBusy: () => !!rec || recStarting,
     applyVariant: async (pane, { deviceId, theme, lang }) => {
       if (deviceId && pane.deviceId !== deviceId) await changeDevice(pane, deviceId);
       if (theme != null && S.theme !== theme) await setSetting('theme', theme);
