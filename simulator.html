@@ -367,7 +367,7 @@
   <button class="pb-btn danger" data-a="clear" hidden>Limpiar</button>
   <button class="db-done" data-a="done">Listo</button>
 </div>
-<div class="popover" id="pushpop" hidden>
+<div class="popover" id="pushpop" role="dialog" aria-label="Notificación Push simulada" hidden>
   <form id="pushform">
     <div class="sec">
       <div class="sec-title">Notificación Push simulada</div>
@@ -456,25 +456,25 @@
     <div class="ss-head">
       <div><span class="ss-title">Estudio de captura</span><span class="ss-dim"></span></div>
       <div class="ss-tools">
-        <button class="ss-tb" data-stool="pin" title="Pines numerados (① ② ③)"><svg><use href="#i-pin"/></svg></button>
-        <button class="ss-tb" data-stool="arrow" title="Flecha"><svg><use href="#i-arrow"/></svg></button>
-        <button class="ss-tb" data-stool="rect" title="Marco resaltado"><svg><use href="#i-rect"/></svg></button>
+        <button class="ss-tb" data-stool="pin" title="Pines numerados (① ② ③)" aria-label="Pines numerados"><svg><use href="#i-pin"/></svg></button>
+        <button class="ss-tb" data-stool="arrow" title="Flecha" aria-label="Flecha"><svg><use href="#i-arrow"/></svg></button>
+        <button class="ss-tb" data-stool="rect" title="Marco resaltado" aria-label="Marco resaltado"><svg><use href="#i-rect"/></svg></button>
         <button class="ss-tb" data-stool="blur" title="Censurar zona" aria-label="Censurar zona"><svg><use href="#i-blur"/></svg></button>
         <i class="db-sep"></i>
         <button class="ss-tb" data-a="compare" title="Comparar Antes / Después" aria-label="Comparar Antes y Después"><svg><use href="#i-split"/></svg></button>
         <input type="file" id="shotcmpfile" accept="image/*" hidden>
         <i class="db-sep"></i>
         <div class="ss-cols">
-          <button data-scol="#ff3b30" title="Rojo" style="--c:#ff3b30"></button>
-          <button data-scol="#0a84ff" title="Azul" style="--c:#0a84ff"></button>
-          <button data-scol="#34c759" title="Verde" style="--c:#34c759"></button>
-          <button data-scol="#ffcc00" title="Amarillo" style="--c:#ffcc00"></button>
+          <button data-scol="#ff3b30" title="Rojo" aria-label="Rojo" style="--c:#ff3b30"></button>
+          <button data-scol="#0a84ff" title="Azul" aria-label="Azul" style="--c:#0a84ff"></button>
+          <button data-scol="#34c759" title="Verde" aria-label="Verde" style="--c:#34c759"></button>
+          <button data-scol="#ffcc00" title="Amarillo" aria-label="Amarillo" style="--c:#ffcc00"></button>
         </div>
         <i class="db-sep"></i>
-        <button class="ss-tb" data-a="undo" title="Deshacer (⌘Z)" disabled><svg><use href="#i-back"/></svg></button>
-        <button class="ss-tb" data-a="clear" title="Limpiar anotaciones" disabled><svg><use href="#i-trash"/></svg></button>
+        <button class="ss-tb" data-a="undo" title="Deshacer (⌘Z)" aria-label="Deshacer" disabled><svg><use href="#i-back"/></svg></button>
+        <button class="ss-tb" data-a="clear" title="Limpiar anotaciones" aria-label="Limpiar anotaciones" disabled><svg><use href="#i-trash"/></svg></button>
       </div>
-      <button class="ib sm" data-a="close" title="Cerrar (Esc)"><svg><use href="#i-x"/></svg></button>
+      <button class="ib sm" data-a="close" title="Cerrar (Esc)" aria-label="Cerrar estudio"><svg><use href="#i-x"/></svg></button>
     </div>
     <div class="ss-main">
       <div class="ss-stage"><canvas id="shotcanvas"></canvas></div>
@@ -553,7 +553,7 @@
     <span class="rd-time"></span>
     <span class="rd-sp"></span>
     <button class="rd-btn" data-a="discard">Descartar</button>
-    <button class="rd-btn rd-ic" data-a="share" title="Compartir y copiar"><svg><use href="#i-share"/></svg></button>
+    <button class="rd-btn rd-ic" data-a="share" title="Compartir y copiar" aria-label="Compartir y copiar"><svg><use href="#i-share"/></svg></button>
     <button class="rd-btn" data-a="gif">GIF</button>
     <button class="rd-btn primary" data-a="save">Guardar video</button>
   </div>

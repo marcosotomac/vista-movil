@@ -101,16 +101,21 @@ export function cleanupPushPane(pane) {
 
 export function repositionPush(pane) {
   const node = pane?.screen?.querySelector('.push-banner');
-  if (node) node.style.top = `${bannerTopPx(pane)}px`;
+  if (!node) return;
+  const pos = bannerPosition(pane);
+  node.style.top = `${pos.top}px`;
+  node.style.left = `${pos.left}px`;
 }
 
-function bannerTopPx(pane) {
+function bannerPosition(pane) {
   let top = Math.max(pane.L?.top || 0, ctx?.isFullMode?.() ? 52 : 12);
+  let left = 10;
   const cutout = pane.screen?.querySelector('.cutout');
-  if (cutout && getComputedStyle(cutout).display !== 'none' && cutout.offsetTop < 40) {
-    top = Math.max(top, cutout.offsetTop + cutout.offsetHeight + 4);
+  if (cutout && getComputedStyle(cutout).display !== 'none') {
+    if (cutout.offsetTop < 40) top = Math.max(top, cutout.offsetTop + cutout.offsetHeight + 4);
+    else if (cutout.offsetLeft < 40) left = Math.max(left, cutout.offsetLeft + cutout.offsetWidth + 10);
   }
-  return Math.round(top + 6);
+  return { top: Math.round(top + 6), left: Math.round(left) };
 }
 
 function scheduleTimer(pane, fn, ms) {
@@ -145,12 +150,16 @@ function showBanner(pane, { app, title, body, color, glyph }) {
     ),
   );
   node.tabIndex = 0;
-  node.style.top = `${bannerTopPx(pane)}px`;
+  node.setAttribute('aria-label', `${app}: ${title}${body ? '. ' + body : ''}. Pulsa Enter para descartar`);
+  const pos = bannerPosition(pane);
+  node.style.top = `${pos.top}px`;
+  node.style.left = `${pos.left}px`;
   pane.screen.append(node);
   ctx?.onActivity?.();
 
   let dismissed = false;
   let cancelAuto = null, cancelFallback = null;
+  let suppressClick = false;
   node._cancel = () => { dismissed = true; cancelAuto?.(); cancelFallback?.(); };
   const dismiss = () => {
     if (dismissed) return;
@@ -161,24 +170,32 @@ function showBanner(pane, { app, title, body, color, glyph }) {
     cancelFallback = scheduleTimer(pane, () => node.remove(), 340);
   };
 
-  node.addEventListener('click', (e) => { e.stopPropagation(); dismiss(); });
+  node.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (suppressClick) { suppressClick = false; return; }
+    dismiss();
+  });
   node.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dismiss(); }
   });
   // Deslizar hacia arriba para descartar como en iOS / Android real
-  let y0 = 0;
+  let x0 = 0, y0 = 0, moved = false;
   node.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
-    y0 = e.clientY;
+    x0 = e.clientX; y0 = e.clientY; moved = false;
     node.setPointerCapture(e.pointerId);
     node.onpointermove = (ev) => {
+      if (Math.abs(ev.clientY - y0) > 6 || Math.abs(ev.clientX - x0) > 6) moved = true;
       const dy = Math.min(10, ev.clientY - y0);
       if (dy < -24) { node.onpointermove = null; dismiss(); return; }
       node.style.transform = `translate3d(0, ${dy}px, 0)`;
     };
     node.onpointerup = node.onpointercancel = () => {
       node.onpointermove = node.onpointerup = node.onpointercancel = null;
-      if (!dismissed) node.style.transform = '';
+      if (!dismissed) {
+        node.style.transform = '';
+        if (moved) suppressClick = true;
+      }
     };
   });
 

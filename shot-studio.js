@@ -137,7 +137,6 @@ export function initShotStudio() {
       redraw();
       return;
     }
-    if (state.tool === 'none') return;
     if (state.tool === 'blur' && (p.x < -0.05 || p.x > 1.05 || p.y < -0.05 || p.y > 1.05)) return;
     e.preventDefault();
     cv.setPointerCapture(e.pointerId);
@@ -511,6 +510,7 @@ function redraw() {
 
 async function exportShot(copy) {
   if (!srcBmp) return;
+  const outName = srcName;
   const off = new OffscreenCanvas(2, 2);
   const ok = await renderTo(off, { forExport: true });
   if (!ok) return;
@@ -524,7 +524,7 @@ async function exportShot(copy) {
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = srcName;
+  a.download = outName;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   toast(copy ? 'No se pudo copiar: se descargó PNG' : 'Captura guardada');

@@ -886,17 +886,22 @@ async function syncRules(deviceId = (active || panes[0])?.deviceId) {
 
 /* ---------- capturas ---------- */
 
+let captureBusy = false;
+
 async function ensureSimTabVisible() {
   if (document.hidden) throw new Error('Mantén esta pestaña activa durante la captura');
-  if (!ext || !chrome.tabs?.getCurrent) return;
+  if (!ext || !chrome.tabs?.getCurrent) return chrome.windows.WINDOW_ID_CURRENT;
   const self = await chrome.tabs.getCurrent().catch(() => null);
-  if (!self) return;
+  if (!self) return chrome.windows.WINDOW_ID_CURRENT;
   const [cur] = await chrome.tabs.query({ active: true, windowId: self.windowId }).catch(() => []);
   if (cur && cur.id !== self.id) throw new Error('Mantén esta pestaña activa durante la captura');
+  return self.windowId;
 }
 
 async function capturePane(p, withFrame) {
   if (!ext) { toast('Las capturas funcionan dentro de la extensión'); return null; }
+  if (captureBusy) return null;
+  captureBusy = true;
   closePopovers();
   const target = withFrame && S.frame ? p.device : p.screen;
   // Sube temporalmente la escala a la mayor que quepa en pantalla para obtener más resolución
@@ -909,8 +914,9 @@ async function capturePane(p, withFrame) {
   if (boosted) await wait(120);
   let blob = null;
   try {
-    await ensureSimTabVisible();
-    const dataUrl = await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'png' });
+    const winId = await ensureSimTabVisible();
+    const dataUrl = await chrome.tabs.captureVisibleTab(winId, { format: 'png' });
+    if (document.hidden) throw new Error('Mantén esta pestaña activa durante la captura');
     const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
     try {
       const k = img.width / innerWidth;
@@ -931,6 +937,7 @@ async function capturePane(p, withFrame) {
   } finally {
     document.body.classList.remove('capturing');
     if (boosted) { p.frozenScale = 0; applyScale(p); }
+    captureBusy = false;
   }
   return blob;
 }
@@ -976,11 +983,10 @@ function waitFsMsg(pane, type, ms = 3500) {
   });
 }
 
-let fullShotBusy = false;
 async function captureFullPage(p) {
   if (!ext) { toast('Las capturas funcionan dentro de la extensión'); return; }
-  if (!p?.url || fullShotBusy) return;
-  fullShotBusy = true;
+  if (!p?.url || captureBusy) return;
+  captureBusy = true;
   closePopovers();
   const maxS = Math.min(1, (stage.clientHeight - 24) / p.H, (stage.clientWidth - 24) / p.W);
   const adjusted = Math.abs(maxS - p.scale) > 0.01;
@@ -991,8 +997,9 @@ async function captureFullPage(p) {
   if (adjusted) await wait(120);
 
   const captureSlice = async () => {
-    await ensureSimTabVisible();
-    const dataUrl = await chrome.tabs.captureVisibleTab(chrome.windows.WINDOW_ID_CURRENT, { format: 'png' });
+    const winId = await ensureSimTabVisible();
+    const dataUrl = await chrome.tabs.captureVisibleTab(winId, { format: 'png' });
+    if (document.hidden) throw new Error('Mantén esta pestaña activa durante la captura');
     const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
     const k = img.width / innerWidth;
     const r = p.iframe.getBoundingClientRect();
@@ -1053,7 +1060,7 @@ async function captureFullPage(p) {
     if (prepped) p.iframe?.contentWindow?.postMessage({ __vm: 1, t: 'fullshot-end' }, '*');
     document.body.classList.remove('capturing', 'fullshot');
     if (adjusted) { p.frozenScale = 0; applyScale(p); }
-    fullShotBusy = false;
+    captureBusy = false;
   }
 }
 
@@ -1736,9 +1743,10 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
   const prevFrozen = bare?.frozenScale || 0;
   const target = recTarget(spec);
   const track = stream.getVideoTracks()[0].clone();
+  const audioTrack = stream.getAudioTracks()[0]?.clone() || null;
   try {
     if (bare) { bare.frozenScale = bare.scale; bare.bare = true; render(bare); }
-    const wrapStream = new MediaStream([track]);
+    const wrapStream = new MediaStream([track, ...(audioTrack ? [audioTrack] : [])]);
     const fmt = canCompose ? FORMATS[o.format] : null;
     const tilt = fmt ? (+o.tilt || 0) : 0;
     rec = {
@@ -1803,7 +1811,7 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
     const r = target.getBoundingClientRect();
     const px = fmt ? fmt[0] * fmt[1] : r.width * r.height * devicePixelRatio * devicePixelRatio;
     const videoBitsPerSecond = Math.round(Math.min(25e6, Math.max(8e6, px * 60 * 0.12)));
-    const mr = new MediaRecorder(new MediaStream([videoTrack]), { mimeType, videoBitsPerSecond });
+    const mr = new MediaRecorder(new MediaStream([videoTrack, ...(audioTrack ? [audioTrack] : [])]), { mimeType, videoBitsPerSecond });
     const chunks = [];
     mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     const stoppedP = new Promise((res) => { mr.onstop = res; });
@@ -1829,7 +1837,7 @@ async function recordBatchVariant({ stream, pane, take, fileName: outName, scope
     return true;
   } finally {
     if (rec) cleanupRecording();
-    else track.stop();
+    else { track.stop(); audioTrack?.stop(); }
   }
 }
 
@@ -2337,13 +2345,15 @@ function shareMenu(anchor) {
     if (ed.rendered?.key === key) { shareFiles([new File([ed.rendered.blob], ed.name, { type: 'video/mp4' })]); return; }
     const saveBtn = $('#recdone [data-a="save"]');
     const token = ed.token;
+    const rev = ed.rev || 0;
     saveBtn.disabled = true;
     saveBtn.textContent = 'Procesando 0 %';
     try {
-      const r = await ensureRendered((p) => { if (token === ed.token && ed.open) saveBtn.textContent = `Procesando ${Math.round(p * 100)} %`; });
+      const r = await ensureRendered((p) => { if (token === ed.token && rev === ed.rev && ed.open) saveBtn.textContent = `Procesando ${Math.round(p * 100)} %`; });
       if (token !== ed.token || !ed.open) return;
       saveBtn.disabled = false;
       saveBtn.textContent = 'Guardar video';
+      if (rev !== ed.rev) return;
       try { await navigator.share({ files: [new File([r.blob], ed.name, { type: 'video/mp4' })] }); }
       catch (err) {
         if (err?.name === 'NotAllowedError') toast('Video listo: pulsa Compartir de nuevo');
@@ -2373,9 +2383,11 @@ async function shareFiles(files) {
 // El fotograma que se ve en la vista previa, a resolución completa del video
 async function frameShot(v, copy) {
   const t = videoTrackOf(ed.parsed);
+  const shotTime = v.currentTime;
+  const shotName = ed.name.replace(/\.mp4$/, `-${shotTime.toFixed(1).replace('.', '_')}s.png`);
   const cv = new OffscreenCanvas(t.width, t.height);
   const g = cv.getContext('2d');
-  const z = zoomAt(ed.zooms, v.currentTime);
+  const z = zoomAt(ed.zooms, shotTime);
   if (z.scale > 1.001) {
     const { sx, sy, sw, sh } = zoomCrop(z, t.width, t.height);
     g.imageSmoothingQuality = 'high';
@@ -2384,10 +2396,9 @@ async function frameShot(v, copy) {
     g.drawImage(v, 0, 0, t.width, t.height);
   }
   const blob = await cv.convertToBlob({ type: 'image/png' });
-  const name = ed.name.replace(/\.mp4$/, `-${v.currentTime.toFixed(1).replace('.', '_')}s.png`);
-  if (!copy) { download(blob, name); return; }
+  if (!copy) { download(blob, shotName); return; }
   try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Fotograma copiado'); }
-  catch { download(blob, name); toast('No se pudo copiar: se descargó'); }
+  catch { download(blob, shotName); toast('No se pudo copiar: se descargó'); }
 }
 
 function stopGif() {
@@ -2402,6 +2413,7 @@ async function exportGif(btn) {
   if (!segs.length) return;
   ed.gifBusy = true; // antes de cualquier await: un doble clic no lanza dos exportaciones
   const token = ed.token;
+  const rev = ed.rev || 0;
   const key = edKey();
   const name = ed.name ? ed.name.replace(/\.mp4$/, '.gif') : fileName('video', 'gif');
   btn.disabled = true;
@@ -2412,27 +2424,30 @@ async function exportGif(btn) {
   if (needsRender(segs, ed.zooms)) {
     pBase = 0.4; pSpan = 0.6;
     try {
-      const r = await ensureRendered((p) => { if (token === ed.token && ed.open) btn.textContent = `GIF ${Math.round(p * 40)} %`; });
-      if (token !== ed.token || !ed.open) { ed.gifBusy = false; return; }
+      const r = await ensureRendered((p) => { if (token === ed.token && rev === ed.rev && ed.open) btn.textContent = `GIF ${Math.round(p * 40)} %`; });
+      if (token !== ed.token || !ed.open) return;
+      if (rev !== ed.rev) { ed.gifBusy = false; btn.disabled = false; btn.textContent = 'GIF'; return; }
       srcParsed = r.parsed;
       a = 0;
       b = r.duration;
     } catch (err) {
-      ed.gifBusy = false;
-      if (token === ed.token && ed.open) { btn.disabled = false; btn.textContent = 'GIF'; toast('No se pudo crear el GIF: ' + (err?.message || err)); }
+      if (token === ed.token && ed.open) { ed.gifBusy = false; btn.disabled = false; btn.textContent = 'GIF'; toast('No se pudo crear el GIF: ' + (err?.message || err)); }
       return;
     }
   }
   const t = videoTrackOf(srcParsed);
   const config = decoderConfig(t);
   if (!config || !window.VideoDecoder || !(await VideoDecoder.isConfigSupported(config).catch(() => ({}))).supported) {
-    ed.gifBusy = false;
-    btn.disabled = false;
-    btn.textContent = 'GIF';
-    toast('Este navegador no puede generar GIF');
+    if (token === ed.token) {
+      ed.gifBusy = false;
+      btn.disabled = false;
+      btn.textContent = 'GIF';
+      toast('Este navegador no puede generar GIF');
+    }
     return;
   }
-  if (token !== ed.token) { ed.gifBusy = false; return; }
+  if (token !== ed.token || !ed.open) return;
+  if (rev !== ed.rev) { ed.gifBusy = false; btn.disabled = false; btn.textContent = 'GIF'; return; }
   const k = Math.min(1, 720 / Math.max(t.width, t.height));
   const outW = Math.max(2, Math.round((t.width * k) / 2) * 2);
   const outH = Math.max(2, Math.round((t.height * k) / 2) * 2);
@@ -2528,6 +2543,7 @@ function initEditor() {
       const f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
       const t = f * ed.dur;
       let at = t;
+      if (mode !== 'seek') ed.rev = (ed.rev || 0) + 1;
       if (mode === 'a') { ed.a = Math.min(f, ed.b - gap); at = ed.a * ed.dur; setRange(); }
       else if (mode === 'b') { ed.b = Math.max(f, ed.a + gap); at = ed.b * ed.dur; setRange(); }
       else if (mode === 'cut-l') { cutObj.a = Math.min(cutObj.b - 0.1, Math.max(0, t)); at = cutObj.a; setRange(); renderTimeline(); }
@@ -2564,7 +2580,6 @@ function initEditor() {
       ed.scrub = false;
       card.classList.remove('trimming');
       if (mode.startsWith('cut')) { mergeCuts(cutObj); markDirty(); }
-      else if (mode.startsWith('zm')) markDirty();
       else if (mode !== 'seek') markDirty();
       ed.pendingSeek = null; // que un seek en vuelo no devuelva el cabezal al final tras recortar
       v.onseeked = null;
@@ -2611,7 +2626,12 @@ function initEditor() {
     const zx = e.target.closest('.rd-zx');
     if (zx) { removeZoom(+zx.parentElement.dataset.zm); return; }
     const zsc = e.target.closest('.rd-zsc');
-    if (zsc) { cycleZoomScale(+zsc.parentElement.dataset.zm); return; }
+    if (zsc) {
+      const idx = +zsc.parentElement.dataset.zm;
+      cycleZoomScale(idx);
+      trim.querySelector(`.rd-zm[data-zm="${idx}"] .rd-zsc`)?.focus();
+      return;
+    }
     const cx = e.target.closest('.rd-cx');
     if (cx) { removeCut(+cx.parentElement.dataset.cut); }
   });
@@ -2859,13 +2879,16 @@ function togglePresent() {
   setTimeout(() => { panes.forEach(applyScale); placeBar(); placePrivBar(); }, 320);
 }
 
+let presetSeq = 0;
 async function applyPreset(ids) {
-  if (rec && rec.spec.kind !== 'all') stopRecording();
+  const seq = ++presetSeq;
+  if (rec) stopRecording();
+  const cfgs = ids.map((x) => (typeof x === 'string' ? { deviceId: x } : { deviceId: x.id, posture: x.posture }));
+  await syncRules(cfgs[0].deviceId);
+  if (seq !== presetSeq) return;
   for (const p of panes) { destroyOverlay(p); cleanupPushPane(p); p.el.remove(); }
   panes = [];
   active = null;
-  const cfgs = ids.map((x) => (typeof x === 'string' ? { deviceId: x } : { deviceId: x.id, posture: x.posture }));
-  await syncRules(cfgs[0].deviceId);
   cfgs.forEach((cfg) => createPane(cfg));
   setActive(panes[0]);
   save();
@@ -2894,11 +2917,11 @@ addEventListener('keydown', (e) => {
     // sobre un botón enfocado, Espacio y Enter lo activan a él (comportamiento nativo)
     if (e.key === ' ' && !onButton) { e.preventDefault(); togglePlay(); return; }
     if (e.key === 'Enter' && !onButton) { e.preventDefault(); saveVideo(); return; }
-    if (e.key.toLowerCase() === 'c' && !onButton) { e.preventDefault(); addEditorCut(); return; }
-    if (e.key.toLowerCase() === 'z' && !onButton) { e.preventDefault(); addEditorZoom(); return; }
+    if (e.key.toLowerCase() === 'c') { e.preventDefault(); addEditorCut(); return; }
+    if (e.key.toLowerCase() === 'z') { e.preventDefault(); addEditorZoom(); return; }
     if ((e.key === 'Backspace' || e.key === 'Delete') && ed.selCut >= 0) { e.preventDefault(); removeCut(ed.selCut); return; }
     if ((e.key === 'Backspace' || e.key === 'Delete') && ed.selZoom >= 0) { e.preventDefault(); removeZoom(ed.selZoom); return; }
-    if (e.key === 'Escape' && $('#menu').hidden && $('#settings').hidden && $('#recsetup').hidden) { e.preventDefault(); $('#recdone [data-a="discard"]').click(); return; }
+    if (e.key === 'Escape' && [...$$('.popover')].every((x) => x.hidden)) { e.preventDefault(); $('#recdone [data-a="discard"]').click(); return; }
   }
   if (e.key === 'Enter' && !$('#recsetup').hidden && !typing && !onButton) { e.preventDefault(); $('#recgo').click(); return; }
   if (isDrawing()) {
@@ -2923,7 +2946,7 @@ addEventListener('keydown', (e) => {
     else if (document.body.classList.contains('present')) togglePresent();
     return;
   }
-  if (mod || e.altKey || e.target.closest('input, select, textarea') || !$('#batchmodal').hidden) return;
+  if (mod || e.altKey || e.target.closest('input, select, textarea') || !$('#batchmodal').hidden || ed.open) return;
   const p = active || panes[0];
   switch (e.key.toLowerCase()) {
     case 'r': rotate(p); break;
@@ -2940,7 +2963,7 @@ addEventListener('keydown', (e) => {
     case 'i': toggleInspect(); break;
     case 'o': if (!toggleOverlay(p)) toast('Este dispositivo no tiene capa de diseño'); break;
     case 'n':
-      if (e.shiftKey) openPushPopover($('#settingsbtn'));
+      if (e.shiftKey) { e.preventDefault(); openPushPopover($('#settingsbtn')); }
       else addDevice();
       break;
     case '0': S.zoom = 'fit'; reflectSettings(); panes.forEach(applyScale); save(); break;

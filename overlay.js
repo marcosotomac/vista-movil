@@ -69,6 +69,7 @@ export function attachOverlay(p, node, index) {
     if (!p.ovl || p.ovl.blend !== 'curtain' || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    p.ovlSplit.focus({ preventScroll: true });
     p.ovlSplit.setPointerCapture(e.pointerId);
     p.ovlSplit.classList.add('drag');
     const move = (ev) => {
@@ -119,6 +120,7 @@ export function toggleOverlay(p) {
 }
 
 function removeOverlay(p) {
+  p.ovlSeq = (p.ovlSeq || 0) + 1;
   if (!p.ovl) return;
   URL.revokeObjectURL(p.ovl.url);
   p.ovl = null;
@@ -182,6 +184,7 @@ function apply(p) {
   layer.style.mixBlendMode = o.blend === 'difference' ? 'difference' : 'normal';
   // Página: sobre el contenido, bajo las barras del sistema/navegador. Pantalla: sobre las barras, bajo el teclado y la isla
   layer.style.zIndex = o.align === 'page' ? 2 : 6;
+  if (p.ovlSplit) p.ovlSplit.style.zIndex = o.align === 'page' ? 3 : 6;
   place(p);
 }
 
