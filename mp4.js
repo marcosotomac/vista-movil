@@ -117,10 +117,13 @@ export function parseFmp4(buffer) {
   return { buffer, tracks: list };
 }
 
-export const durationOf = (parsed) => Math.max(...parsed.tracks.map((t) => {
-  const s = t.samples;
-  return (s.at(-1).dts + s.at(-1).dur - s[0].dts) / t.timescale;
-}));
+// Origen común de todas las pistas (s): audio y video conservan su desfase real
+const originOf = (parsed) => Math.min(...parsed.tracks.map((t) => t.samples[0].dts / t.timescale));
+
+export const durationOf = (parsed) => {
+  const o = originOf(parsed);
+  return Math.max(...parsed.tracks.map((t) => (t.samples.at(-1).dts + t.samples.at(-1).dur) / t.timescale - o));
+};
 
 export function videoTrackOf(parsed) {
   return parsed.tracks.find((t) => t.handler === 'vide');
@@ -144,7 +147,7 @@ export function decoderConfig(track) {
 export function videoSamples(parsed, start, end) {
   const t = videoTrackOf(parsed);
   const s = t.samples;
-  const t0 = s[0].dts;
+  const t0 = originOf(parsed) * t.timescale; // mismo eje de tiempo que el editor y writeMp4
   const a = t0 + start * t.timescale, b = t0 + end * t.timescale;
   let i = 0;
   for (let k = 0; k < s.length; k++) { if (s[k].dts <= a && s[k].key) i = k; if (s[k].dts > a) break; }
@@ -183,10 +186,12 @@ export function writeMp4(parsed, start = 0, end = Infinity) {
   const MOVIE_TS = 1000;
   const src = new Uint8Array(parsed.buffer);
   const tracks = [];
+  const origin = originOf(parsed);
   for (const t of parsed.tracks) {
     const s = t.samples;
-    const t0 = s[0].dts;
-    const a = t0 + Math.max(0, start) * t.timescale;
+    const t0 = origin * t.timescale;
+    const want = t0 + Math.max(0, start) * t.timescale;
+    const a = Math.max(want, s[0].dts); // si la pista empieza después, el hueco va como edición vacía
     const b = Math.min(t0 + end * t.timescale, s.at(-1).dts + s.at(-1).dur);
     if (b <= a) continue;
     let i = 0;
@@ -205,10 +210,15 @@ export function writeMp4(parsed, start = 0, end = Infinity) {
       const prev = picked[k - 1];
       if (prev && prev.dur > 1) { prev.dur--; picked[k].dur = 1; } else picked[k].dur = 1;
     }
-    tracks.push({ t, picked, mediaTime: Math.round(a - picked[0].dts), segment: Math.round(((b - a) / t.timescale) * MOVIE_TS) });
+    tracks.push({
+      t, picked,
+      mediaTime: Math.round(a - picked[0].dts),
+      empty: Math.round(((a - want) / t.timescale) * MOVIE_TS),
+      segment: Math.round(((b - a) / t.timescale) * MOVIE_TS),
+    });
   }
   if (!tracks.length) throw new Error('El recorte quedó vacío');
-  const movieDur = Math.max(...tracks.map((x) => x.segment));
+  const movieDur = Math.max(...tracks.map((x) => x.empty + x.segment));
 
   const buildMoov = (offsets) => {
     const traks = tracks.map((x, n) => {
@@ -218,17 +228,20 @@ export function writeMp4(parsed, start = 0, end = Infinity) {
       const audio = t.handler === 'soun';
       const tkhd = box('tkhd', full(0, 3), bytes(80, (v) => {
         v.setUint32(8, id);
-        v.setUint32(16, x.segment);
+        v.setUint32(16, x.empty + x.segment);
         v.setUint16(32, audio ? 0x0100 : 0);
         MATRIX.forEach((m, k) => v.setUint32(36 + k * 4, m));
         v.setUint32(72, Math.round(t.width * 65536));
         v.setUint32(76, Math.round(t.height * 65536));
       }));
-      const elst = box('edts', box('elst', full(0, 0), bytes(16, (v) => {
-        v.setUint32(0, 1);
-        v.setUint32(4, x.segment);
-        v.setInt32(8, x.mediaTime);
-        v.setUint32(12, 0x00010000);
+      const edits = [...(x.empty > 0 ? [[x.empty, -1]] : []), [x.segment, x.mediaTime]];
+      const elst = box('edts', box('elst', full(0, 0), bytes(4 + edits.length * 12, (v) => {
+        v.setUint32(0, edits.length);
+        edits.forEach(([dur, time], k) => {
+          v.setUint32(4 + k * 12, dur);
+          v.setInt32(8 + k * 12, time);
+          v.setUint32(12 + k * 12, 0x00010000);
+        });
       })));
       const mdhd = box('mdhd', full(0, 0), bytes(20, (v) => {
         v.setUint32(8, t.timescale);
@@ -250,8 +263,9 @@ export function writeMp4(parsed, start = 0, end = Infinity) {
         ? box('stss', full(0, 0), bytes(4 + keys.length * 4, (v) => { v.setUint32(0, keys.length); keys.forEach((k, m) => v.setUint32(4 + m * 4, k)); }))
         : new Uint8Array(0);
       const hasCto = picked.some((p) => p.cto);
+      const signed = picked.some((p) => p.cto < 0); // desfases negativos requieren ctts versión 1
       const ctts = hasCto
-        ? box('ctts', full(0, 0), bytes(4 + picked.length * 8, (v) => { v.setUint32(0, picked.length); picked.forEach((p, k) => { v.setUint32(4 + k * 8, 1); v.setUint32(8 + k * 8, p.cto); }); }))
+        ? box('ctts', full(signed ? 1 : 0, 0), bytes(4 + picked.length * 8, (v) => { v.setUint32(0, picked.length); picked.forEach((p, k) => { v.setUint32(4 + k * 8, 1); v.setInt32(8 + k * 8, p.cto); }); }))
         : new Uint8Array(0);
       const stsc = box('stsc', full(0, 0), bytes(16, (v) => { v.setUint32(0, 1); v.setUint32(4, 1); v.setUint32(8, picked.length); v.setUint32(12, 1); }));
       const stsz = box('stsz', full(0, 0), bytes(8 + picked.length * 4, (v) => { v.setUint32(4, picked.length); picked.forEach((p, k) => v.setUint32(8 + k * 4, p.size)); }));

@@ -11,10 +11,12 @@ let margin = 0.9;           // cuánto del lienzo ocupa el dispositivo en los fo
 let canvas = null, ctx = null;
 let writer = null;
 let src = null;             // último frame del dispositivo
+let crop = null;            // región útil de la captura (fracciones), p. ej. solo la pantalla
 let cam = null;             // último frame de la webcam
 let bubble = { x: 0.84, y: 0.86, d: 0.24, on: false };
 let dirty = true;
-let writing = false;
+let inflight = 0;            // frames entregados al codificador y aún sin confirmar
+const MAX_INFLIGHT = 2;     // dos en vuelo: se dibuja el siguiente mientras la GPU termina el anterior
 let stopped = false;
 
 // cámara virtual: centro (cx, cy) y zoom z, con resortes críticamente amortiguados
@@ -24,8 +26,15 @@ let lastAct = 0;
 const HOLD = 1900;          // ms sin actividad antes de volver a la vista completa
 const W_ZOOM = 6.5, W_PAN = 6;
 
+// Región de la captura que se dibuja, en píxeles del frame
+function srcRect() {
+  const fw = src.displayWidth, fh = src.displayHeight;
+  if (!crop) return { sx: 0, sy: 0, sw: fw, sh: fh };
+  return { sx: crop.x * fw, sy: crop.y * fh, sw: crop.w * fw, sh: crop.h * fh };
+}
+
 function layout() {
-  const sw = src.displayWidth, sh = src.displayHeight;
+  const { sw, sh } = srcRect();
   const s = Math.min((W * margin) / sw, (H * margin) / sh);
   const w = sw * s, h = sh * s;
   return { x: (W - w) / 2, y: (H - h) / 2, w, h };
@@ -33,7 +42,7 @@ function layout() {
 
 function ensureCanvas() {
   if (canvas) return;
-  if (!W || !H) { W = src.displayWidth & ~1; H = src.displayHeight & ~1; }
+  if (!W || !H) { const { sw, sh } = srcRect(); W = Math.round(sw) & ~1; H = Math.round(sh) & ~1; }
   canvas = new OffscreenCanvas(W, H);
   ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
   ctx.imageSmoothingQuality = 'high';
@@ -101,32 +110,67 @@ function step(now) {
   if (C.z + C.cx + C.cy !== before) dirty = true;
 }
 
+// «Solo pantalla»: fondo, sombra y esquinas en una máscara pintada una vez. Cada frame es
+// solo la captura y la máscara encima; un clip redondeado por frame bajaba a ~37 fps en 1440².
+let plate = null, plateKey = '';
+function plateFor(r, rad) {
+  const key = `${W}x${H}:${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)}:${bg}`;
+  if (plate && key === plateKey) return plate;
+  plate?.close?.();
+  plate = new OffscreenCanvas(W, H);
+  const c = plate.getContext('2d');
+  c.fillStyle = bg;
+  c.fillRect(0, 0, W, H);
+  c.shadowColor = 'rgba(0, 0, 0, .28)';
+  c.shadowBlur = r.w * 0.08;
+  c.shadowOffsetY = r.w * 0.03;
+  c.beginPath();
+  c.roundRect(r.x, r.y, r.w, r.h, rad);
+  c.fillStyle = '#fff';
+  c.fill();
+  // se vacía la pantalla: queda una máscara con el fondo, la sombra y las esquinas redondeadas
+  c.shadowColor = 'transparent';
+  c.globalCompositeOperation = 'destination-out';
+  c.fill();
+  // como ImageBitmap se sube a la GPU una sola vez; un lienzo de software se volvería a subir en cada frame
+  plate = plate.transferToImageBitmap();
+  plateKey = key;
+  return plate;
+}
+
+// Sombra de la burbuja como sprite, rehecho solo si cambia el tamaño
+let halo = null, haloD = 0;
+function haloFor(D) {
+  if (halo && Math.abs(D - haloD) < 0.5) return halo;
+  const S = Math.ceil(D * 1.6);
+  const halo0 = new OffscreenCanvas(S, S);
+  const c = halo0.getContext('2d');
+  c.shadowColor = 'rgba(0, 0, 0, .32)';
+  c.shadowBlur = D * 0.14;
+  c.shadowOffsetY = D * 0.045;
+  c.beginPath();
+  c.arc(S / 2, S / 2, D / 2, 0, Math.PI * 2);
+  c.fillStyle = '#1c1c1e';
+  c.fill();
+  halo?.close?.();
+  halo = halo0.transferToImageBitmap();
+  haloD = D;
+  return halo;
+}
+
 function draw() {
   const r = layout();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
+  if (!round) { ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); } // con máscara, ella ya cubre el fondo
   const z = C.z;
   ctx.setTransform(z, 0, 0, z, W / 2 - C.cx * z, H / 2 - C.cy * z);
+  const q = srcRect();
+  ctx.drawImage(src, q.sx, q.sy, q.sw, q.sh, r.x, r.y, r.w, r.h);
   if (round) {
-    const rad = r.w * round;
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, .28)';
-    ctx.shadowBlur = r.w * 0.08;
-    ctx.shadowOffsetY = r.w * 0.03;
-    ctx.beginPath();
-    ctx.roundRect(r.x, r.y, r.w, r.h, rad);
-    ctx.fillStyle = '#fff';
-    ctx.fill();
-    ctx.restore();
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(r.x, r.y, r.w, r.h, rad);
-    ctx.clip();
-    ctx.drawImage(src, r.x, r.y, r.w, r.h);
-    ctx.restore();
-  } else {
-    ctx.drawImage(src, r.x, r.y, r.w, r.h);
+    // la máscara es suave (fondo, sombra): bilineal basta; bicúbico sobre 1440² con zoom costaba ~20 ms por frame
+    ctx.imageSmoothingQuality = 'low';
+    ctx.drawImage(plateFor(r, r.w * round), 0, 0);
+    ctx.imageSmoothingQuality = 'high';
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (bubble.on && cam) drawBubble();
@@ -135,15 +179,8 @@ function draw() {
 function drawBubble() {
   const D = bubble.d * Math.min(W, H);
   const x = bubble.x * W, y = bubble.y * H, rad = D / 2;
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, .32)';
-  ctx.shadowBlur = D * 0.14;
-  ctx.shadowOffsetY = D * 0.045;
-  ctx.beginPath();
-  ctx.arc(x, y, rad, 0, Math.PI * 2);
-  ctx.fillStyle = '#1c1c1e';
-  ctx.fill();
-  ctx.restore();
+  const h = haloFor(D);
+  ctx.drawImage(h, x - h.width / 2, y - h.height / 2);
   ctx.save();
   ctx.beginPath();
   ctx.arc(x, y, rad, 0, Math.PI * 2);
@@ -164,18 +201,18 @@ function drawBubble() {
 let lastEmit = 0;
 const FRAME_MS = 1000 / 60;
 async function emit(now) {
-  if (writing || !dirty || !src || stopped) return;
+  if (inflight >= MAX_INFLIGHT || !dirty || !src || stopped) return;
   // 60 fps exactos aunque la pantalla vaya a 120 Hz: menos trabajo para el codificador y tiempos limpios
   if (now - lastEmit < FRAME_MS - 1.5) return;
   lastEmit = now;
-  writing = true;
+  inflight++;
   dirty = false;
   try {
     draw();
     const f = new VideoFrame(canvas, { timestamp: Math.round(performance.now() * 1000) });
     try { await writer.write(f); } finally { f.close(); }
   } catch {}
-  writing = false;
+  inflight--;
 }
 
 const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(() => fn(performance.now()), 16);
@@ -201,6 +238,7 @@ onmessage = (e) => {
   if (m.type === 'init') {
     W = m.W & ~1; H = m.H & ~1;
     round = m.round || 0;
+    crop = m.crop || null;
     bg = m.bg || bg;
     zoomLevel = m.zoom || 1;
     margin = m.margin || margin;
@@ -217,7 +255,7 @@ onmessage = (e) => {
   } else if (m.type === 'stop') {
     stopped = true;
     src?.close(); cam?.close();
-    try { writer?.close(); } catch {}
+    writer?.close().catch(() => {});
     close();
   }
 };
