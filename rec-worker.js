@@ -21,6 +21,8 @@ let dirty = true;
 let inflight = 0;            // frames entregados al codificador y aún sin confirmar
 const MAX_INFLIGHT = 2;     // dos en vuelo: se dibuja el siguiente mientras la GPU termina el anterior
 let stopped = false;
+let paused = false, pausedAt = 0, pausedTotal = 0;
+const clockNow = (now = performance.now()) => (paused ? pausedAt : now) - pausedTotal;
 
 // teclas en pantalla: texto ya agrupado por la página; aquí solo se dibuja y se desvanece
 const KEY_HOLD = 1500, KEY_FADE = 280, KEY_IN = 110;
@@ -55,7 +57,7 @@ function layout() {
 
 function ensureCanvas() {
   if (canvas) return;
-  if (!W || !H) { const { sw, sh } = srcRect(); W = Math.round(sw) & ~1; H = Math.round(sh) & ~1; }
+  if (!W || !H) { const { sw, sh } = srcRect(); W = Math.max(2, Math.round(sw) & ~1); H = Math.max(2, Math.round(sh) & ~1); }
   canvas = new OffscreenCanvas(W, H);
   ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
   ctx.imageSmoothingQuality = 'high';
@@ -76,8 +78,8 @@ function toCanvas(nx, ny) {
 }
 
 function focus(m) {
-  if (!src || !canvas) return;
-  const now = performance.now();
+  if (paused || !src || !canvas) return;
+  const now = clockNow();
   if (tiltLevel > 0) {
     const t = TILT_MAX[tiltLevel] || TILT_MAX[1];
     // inclinación reactiva al cursor/toque: suave y natural hacia donde ocurre la acción
@@ -252,13 +254,14 @@ function ensure3d() {
       uniform vec2 u_shift;
       uniform vec2 u_rot;
       uniform float u_dist;
+      uniform vec3 u_cam;
       out vec2 v_uv;
       out vec2 v_local;
       void main() {
         vec2 halfS = u_size * 0.5 + u_pad;
         vec2 p = a_pos * halfS;
         v_local = p;
-        v_uv = a_pos * 0.5 + 0.5;
+        v_uv = p / max(u_size, vec2(1.0)) + 0.5;
         float cy = cos(u_rot.y), sy = sin(u_rot.y);
         float cx = cos(u_rot.x), sx = sin(u_rot.x);
         float x1 = p.x * cy;
@@ -266,8 +269,10 @@ function ensure3d() {
         float y2 = p.y * cx - z1 * sx;
         float z2 = p.y * sx + z1 * cx;
         float w = u_dist - z2;
-        vec2 clip = vec2((x1 + u_shift.x) * u_dist / (u_res.x * 0.5), -(y2 + u_shift.y) * u_dist / (u_res.y * 0.5));
-        gl_Position = vec4(clip, 0.0, w);
+        vec2 proj = (vec2(x1, y2) + u_shift) * (u_dist / w);
+        vec2 camPos = (proj - u_cam.yz) * u_cam.x;
+        vec2 clip = vec2(camPos.x / (u_res.x * 0.5), -camPos.y / (u_res.y * 0.5));
+        gl_Position = vec4(clip * w, 0.0, w);
       }`;
     const fs = `#version 300 es
       precision highp float;
@@ -296,10 +301,10 @@ function ensure3d() {
         float aa = max(0.75, fwidth(d));
         float mask = 1.0 - smoothstep(-aa, aa, d);
         if (mask <= 0.001) discard;
-        vec2 uv = u_crop.xy + v_uv * u_crop.zw;
+        vec2 uv = u_crop.xy + clamp(v_uv, 0.0, 1.0) * u_crop.zw;
         vec3 col = texture(u_tex, uv).rgb;
         // brillo direccional sutil que acompaña la inclinación 3D
-        float light = clamp(dot(v_uv - 0.5, vec2(sin(u_rot.y), -sin(u_rot.x))) * 1.4, -0.5, 0.5);
+        float light = clamp(dot(clamp(v_uv, 0.0, 1.0) - 0.5, vec2(sin(u_rot.y), -sin(u_rot.x))) * 1.4, -0.5, 0.5);
         col += max(0.0, light) * 0.055;
         // borde sutil de cristal
         float rim = smoothstep(-aa * 2.5, 0.0, d) * mask;
@@ -333,7 +338,7 @@ function ensure3d() {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const u = {};
-    for (const k of ['u_res', 'u_size', 'u_pad', 'u_shift', 'u_rot', 'u_dist', 'u_crop', 'u_rad', 'u_mode']) {
+    for (const k of ['u_res', 'u_size', 'u_pad', 'u_shift', 'u_rot', 'u_dist', 'u_cam', 'u_crop', 'u_rad', 'u_mode']) {
       u[k] = gl.getUniformLocation(prog, k);
     }
     cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); gl3d = false; }, { once: true });
@@ -366,12 +371,13 @@ function draw3d(r) {
   }
 
   const fw = src.displayWidth, fh = src.displayHeight;
-  const rad = r.w * (round || 0.04);
+  const rad = round > 0 ? r.w * round : 0;
   const dist = Math.max(W, H) * 2.15;
   gl.uniform2f(u.u_res, W, H);
   gl.uniform2f(u.u_size, r.w, r.h);
   gl.uniform2f(u.u_rot, C.rx, C.ry);
   gl.uniform1f(u.u_dist, dist);
+  gl.uniform3f(u.u_cam, C.z, C.cx - W * 0.5, C.cy - H * 0.5);
   gl.uniform4f(u.u_crop, q.sx / fw, q.sy / fh, q.sw / fw, q.sh / fh);
   gl.uniform1f(u.u_rad, rad);
 
@@ -382,12 +388,14 @@ function draw3d(r) {
   gl.uniform2f(u.u_shift, -Math.sin(C.ry) * r.w * 0.16, r.w * 0.045 + Math.sin(C.rx) * r.w * 0.12);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-  // pasada 2: dispositivo en perspectiva 3D
+  // pasada 2: dispositivo en perspectiva 3D con margen exterior AA para suavizar también lados rectos
   gl.uniform1i(u.u_mode, 1);
-  gl.uniform2f(u.u_pad, 0, 0);
+  gl.uniform2f(u.u_pad, 4, 4);
   gl.uniform2f(u.u_shift, 0, 0);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
+  // composición 1:1 sin reescalado 2D: máxima nitidez incluso con zoom automático + 3D
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(cv, 0, 0);
 }
 
@@ -491,18 +499,21 @@ function drawBubble() {
   ctx.stroke();
 }
 
-let lastEmit = 0;
+let nextEmit = 0, lastRaf = 0, rafStep = 1000 / 60, lastFrameTs = -1000;
 const FRAME_MS = 1000 / 60;
-async function emit(now) {
-  if (inflight >= MAX_INFLIGHT || !dirty || !src || stopped) return;
-  // 60 fps exactos aunque la pantalla vaya a 120 Hz: menos trabajo para el codificador y tiempos limpios
-  if (now - lastEmit < FRAME_MS - 1.5) return;
-  lastEmit = now;
+async function emit(now, vNow) {
+  if (inflight >= MAX_INFLIGHT || !dirty || !src || stopped || paused) return;
+  // cadencia fija de 60 fps bloqueada en fase para pantallas de 60, 75, 90, 120, 144 y 240 Hz
+  const tol = Math.min(FRAME_MS * 0.45, rafStep * 0.48);
+  if (nextEmit && now + tol < nextEmit) return;
+  nextEmit = (!nextEmit || now - nextEmit > FRAME_MS * 2) ? now + FRAME_MS : nextEmit + FRAME_MS;
   inflight++;
   dirty = false;
   try {
-    draw(now);
-    const f = new VideoFrame(canvas, { timestamp: Math.round(performance.now() * 1000) });
+    draw(vNow);
+    const ts = Math.max(lastFrameTs + 1000, Math.round(clockNow() * 1000));
+    lastFrameTs = ts;
+    const f = new VideoFrame(canvas, { timestamp: ts });
     try { await writer.write(f); } finally { f.close(); }
   } catch {}
   inflight--;
@@ -511,10 +522,18 @@ async function emit(now) {
 const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(() => fn(performance.now()), 16);
 function loop(now) {
   if (stopped) return;
-  if (canvas) step(now);
-  // mientras las teclas aparecen o se desvanecen, cada frame cambia
-  if (keys.text) { const age = now - keys.at; if (now - keys.born < KEY_IN + 20 || age > KEY_HOLD - 20) dirty = true; }
-  emit(now);
+  if (lastRaf) {
+    const dt = now - lastRaf;
+    if (dt > 1 && dt < 100) rafStep = rafStep * 0.8 + dt * 0.2;
+  }
+  lastRaf = now;
+  if (!paused) {
+    const vNow = clockNow(now);
+    if (canvas) step(vNow);
+    // mientras las teclas aparecen o se desvanecen, cada frame cambia
+    if (keys.text) { const age = vNow - keys.at; if (vNow - keys.born < KEY_IN + 20 || age > KEY_HOLD - 20) dirty = true; }
+    emit(now, vNow);
+  }
   raf(loop);
 }
 
@@ -553,7 +572,8 @@ onmessage = (e) => {
   } else if (m.type === 'focus') {
     focus(m);
   } else if (m.type === 'keys') {
-    const now = performance.now();
+    if (paused) return;
+    const now = clockNow();
     if (!keys.text || now - keys.at > KEY_HOLD + KEY_FADE) keys.born = now;
     keys.text = m.text;
     keys.at = now;
@@ -561,9 +581,32 @@ onmessage = (e) => {
   } else if (m.type === 'bubble') {
     bubble = { ...bubble, ...m.bubble };
     dirty = true;
+  } else if (m.type === 'crop') {
+    crop = m.crop || null;
+    if (m.round != null) round = m.round;
+    dirty = true;
+  } else if (m.type === 'pause') {
+    if (!paused) {
+      paused = true;
+      pausedAt = performance.now();
+      pressed = false;
+    }
+  } else if (m.type === 'resume') {
+    if (paused) {
+      pausedTotal += performance.now() - pausedAt;
+      paused = false;
+      lastT = 0;
+      nextEmit = 0;
+      dirty = true;
+    }
   } else if (m.type === 'stop') {
     stopped = true;
     src?.close(); cam?.close(); bgImg?.close();
+    plate?.close?.(); shade?.close?.(); halo?.close?.();
+    if (gl3d) {
+      gl3d.lastSrc = null;
+      gl3d.gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    }
     writer?.close().catch(() => {});
     close();
   }
